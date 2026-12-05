@@ -1,0 +1,8 @@
+# The app (3 MB), and the speech model for voice commands (6 MB: ESP-SR's srmodels.bin, which
+# idf.py flashes along with the app). nvs is where the stock table had it, so saved settings
+# and Wi-Fi networks survive moving to this table.
+# Name,   Type, SubType, Offset,   Size
+nvs,      data, nvs,     0x9000,   0x6000,
+phy_init, data, phy,     0xf000,   0x1000,
+factory,  app,  factory, 0x10000,  0x300000,
+model,    data, spiffs,  0x310000, 0x600000,

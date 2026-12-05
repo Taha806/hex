@@ -1,0 +1,19 @@
+# PC tool builds (make)
+/build/
+
+# ESP-IDF builds and downloads
+/firmware/build*/
+/firmware/managed_components/
+/firmware/sdkconfig
+/firmware/sdkconfig.old
+
+# editors and OS clutter
+.DS_Store
+.vscode/
+.idea/
+*.swp
+__pycache__/
+
+# Claude Code / local tool settings
+.claude/
+CLAUDE.md
