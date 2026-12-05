@@ -156,5 +156,10 @@ the quickest way to try a change: edit, `make video`, watch, without flashing an
 
 Hex is free software under the GNU General Public License v3 (see [LICENSE](LICENSE)). You can
 use it, change it and share it, including your changed versions, as long as you keep the same
-licence and publish your source when you hand a copy to someone else. If you'd like to use it
-in a closed-source product, get in touch about a separate licence.
+licence and publish your source when you hand a copy to someone else.
+
+There's one extra term (allowed by section 7(b) of the GPL, details in [NOTICE](NOTICE)): if you
+share or sell something based on Hex, credit it somewhere people will see, e.g.
+"Based on Hex by Taha806 (https://github.com/Taha806/hex)".
+
+If you'd like to use it in a closed-source product, get in touch about a separate licence.
