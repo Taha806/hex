@@ -160,6 +160,6 @@ licence and publish your source when you hand a copy to someone else.
 
 There's one extra term (allowed by section 7(b) of the GPL, details in [NOTICE](NOTICE)): if you
 share or sell something based on Hex, credit it somewhere people will see, e.g.
-"Based on Hex by Taha806 (https://github.com/thehexpet/hex)".
+"Based on Hex by The Hex Pet (https://github.com/thehexpet/hex)".
 
 If you'd like to use it in a closed-source product, get in touch about a separate licence.
