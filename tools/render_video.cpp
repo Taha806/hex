@@ -22,6 +22,7 @@
 //   sleep  dozes off, sleeps a while, then is woken (every 26 s)
 //   clock  "what's the time?" as the minute turns, a 12 s timer counting down, its alarm, stopped
 //   boot   the first boot: it comes alive, the ball of light splits into its eyes, its first moments
+//   poweron  later power-ons: the speck pops, a little Saturn, its ring snaps into the eyes (every 6 s)
 //   roll   new eyes, twice: they melt into the ball and it splits into the new look (the second rare)
 //   snore  dozes off, sleeps a good while, is woken at 40 s
 //   toss   thrown: three gentle tosses (fun), a high one (scared), one spinning (dizzy), a drop
@@ -56,7 +57,7 @@
 
 int main(int argc, char** argv) {
     if (argc < 3) {
-        std::fprintf(stderr, "usage: %s idle|watch|touch|pokes|greets|dizzy|sleep|clock|boot|roll|snore|toss|dance|dream|holidays|fireworks|battery|ears|faces|moods|bits|look seconds [size] > frames.rgb\n", argv[0]);
+        std::fprintf(stderr, "usage: %s idle|watch|touch|pokes|greets|dizzy|sleep|clock|boot|poweron|roll|snore|toss|dance|dream|holidays|fireworks|battery|ears|faces|moods|bits|look seconds [size] > frames.rgb\n", argv[0]);
         return 1;
     }
     const std::string mode = argv[1];
@@ -169,6 +170,8 @@ int main(int argc, char** argv) {
             if (noisy) pet_feed_sound_direction(p, ((int)(t / 3.f) % 2) ? 0.8f : -0.8f, 0.6f);
         } else if (mode == "boot") {
             if (f == 0) pet_play_boot(p, 30.f);
+        } else if (mode == "poweron") {
+            if (f % 360 == 0) pet_play_poweron(p);  // again every 6 s
         } else if (mode == "roll") {
             if (f % 300 == 60) {
                 std::vector<float> v(pet_param_count());

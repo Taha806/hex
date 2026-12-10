@@ -60,7 +60,7 @@
 // The two front mics (ES7210 MIC1 and MIC2), used to tell which side a sound came from. The
 // spacing between them, in metres, scales how far he turns towards a sound. If he turns the wrong
 // way, set BOARD_MIC_SWAP to 1, or send "set sense.ears_flip 1" over the serial console
-// (console.h) to try it without reflashing. Both are worth checking on a new board: see docs/editing.md.
+// (link.h) to try it without reflashing. Both are worth checking on a new board: see docs/editing.md.
 #define BOARD_MIC_SPACING_M 0.03f
 #define BOARD_MIC_SWAP 0
 

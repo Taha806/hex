@@ -81,6 +81,10 @@ on one at random. Some are rarer than others. He keeps those eyes from then on, 
 and re-flashes. To change them, double-press BOOT for brand-new random eyes, or hold BOOT for about
 a second to step through the built-in looks.
 
+Every time after that, he powers on with a little Saturn: in the dark a speck of light breathes,
+quicker and quicker, and pops; it swells into a tiny planet with a ring swinging round it, then the
+ring snaps and its two ends land as his eyes, wearing the look he kept.
+
 To give him a particular look instead of a random one, edit `firmware/main/pet_look.h` (see
 [docs/editing.md](docs/editing.md#his-look)).
 
@@ -129,7 +133,7 @@ set it:
 With the board plugged in, open a serial monitor (`idf.py monitor` is fine) and type `help`. You
 can read and change every setting live (`get`, `set eye.color 16744448`), see what he's up to
 (`state`), roll new eyes, start a timer and so on. Changes are saved. Details are in
-`firmware/main/console.h`.
+`firmware/main/link.h`.
 
 ## PC tools
 

@@ -19,10 +19,9 @@ typedef struct {
     float value;
 } saved_param_t;
 
-// The parameter groups that make up the look (pet_params.h). The same list is in look.c and console.c.
+// The parameter groups that make up the look (pet_params.h). The same list is in look.c and link.c.
 static bool is_look_group(const char* g) {
-    return !strcmp(g, "Layout") || !strcmp(g, "Shape") || !strcmp(g, "Color") || !strcmp(g, "Pupil") ||
-           !strcmp(g, "Shine");
+    return !strcmp(g, "Layout") || !strcmp(g, "Shape") || !strcmp(g, "Color") || !strcmp(g, "Pupil");
 }
 
 void store_init(void) {
@@ -86,7 +85,7 @@ bool store_load_settings(pet_t* pet) {
         pet_param_set(pet, idx, s_settings[i].value);
         used++;
     }
-    ESP_LOGI(TAG, "its saved settings (%d)", used);
+    ESP_LOGI(TAG, "its settings from the Studio (%d)", used);
     return used > 0;
 }
 
@@ -129,10 +128,15 @@ void store_factory_reset(void) {
     const bool has_tz = store_get_tz(tz, sizeof(tz));
     const int h24 = store_get_24h();
     const double timer = store_get_timer();
+    pet_alarm_t alarms[PET_ALARMS_MAX];
+    const int nalarms = store_get_alarms(alarms, PET_ALARMS_MAX);  // (your alarms stay too)
     const bool muted = store_get_muted();
     store_wifi_t wifis[STORE_WIFI_MAX];  // the Wi-Fi networks belong to the device, like the time zone
     const int nwifi = store_get_wifis(wifis);
-    size_t settings = sizeof(s_settings);  // and so do the settings you changed with `set`
+    float lat, lon;
+    char place[48];
+    const bool has_place = store_get_place(&lat, &lon, place, sizeof(place));
+    size_t settings = sizeof(s_settings);  // (your settings from the Studio stay too)
     if (nvs_get_blob(s_nvs, "settings", s_settings, &settings) != ESP_OK) settings = 0;
     nvs_erase_all(s_nvs);
     nvs_commit(s_nvs);
@@ -140,8 +144,10 @@ void store_factory_reset(void) {
     if (has_tz) store_set_tz(tz);  // put back everything that isn't part of the pet
     if (h24 >= 0) store_set_24h(h24);
     if (timer > 0.0) store_set_timer(timer);
+    if (nalarms > 0) store_set_alarms(alarms, nalarms);
     if (muted) store_set_muted(true);
     if (nwifi && nvs_set_blob(s_nvs, "wifis", wifis, sizeof(store_wifi_t) * nwifi) == ESP_OK) nvs_commit(s_nvs);
+    if (has_place) store_set_place(lat, lon, place);
     ESP_LOGI(TAG, "factory reset: eyes forgotten");
 }
 
@@ -198,6 +204,28 @@ void store_add_wifi(const char* ssid, const char* pass) {
     if (nvs_set_blob(s_nvs, "wifis", now, sizeof(store_wifi_t) * k) == ESP_OK) nvs_commit(s_nvs);
 }
 
+typedef struct {
+    float lat, lon;
+    char name[48];
+} place_t;
+
+bool store_get_place(float* lat, float* lon, char* name, size_t name_size) {
+    place_t pl;
+    size_t size = sizeof(pl);
+    if (!s_ok || nvs_get_blob(s_nvs, "place", &pl, &size) != ESP_OK || size != sizeof(pl)) return false;
+    *lat = pl.lat, *lon = pl.lon;
+    pl.name[sizeof(pl.name) - 1] = 0;
+    if (name) strlcpy(name, pl.name, name_size);
+    return true;
+}
+
+void store_set_place(float lat, float lon, const char* name) {
+    if (!s_ok) return;
+    place_t pl = {lat, lon, {0}};
+    strlcpy(pl.name, name, sizeof(pl.name));
+    if (nvs_set_blob(s_nvs, "place", &pl, sizeof(pl)) == ESP_OK) nvs_commit(s_nvs);
+}
+
 bool store_get_muted(void) {
     uint8_t v = 0;
     return s_ok && nvs_get_u8(s_nvs, "mute", &v) == ESP_OK && v;
@@ -238,6 +266,18 @@ double store_get_timer(void) {
     double v = 0.0;
     size_t n = sizeof(v);
     return (s_ok && nvs_get_blob(s_nvs, "timer", &v, &n) == ESP_OK && n == sizeof(v)) ? v : 0.0;
+}
+
+int store_get_alarms(pet_alarm_t* out, int max) {
+    size_t n = sizeof(pet_alarm_t) * (size_t)max;
+    if (!s_ok || nvs_get_blob(s_nvs, "alarms", out, &n) != ESP_OK || n % sizeof(pet_alarm_t)) return 0;
+    return (int)(n / sizeof(pet_alarm_t));
+}
+
+void store_set_alarms(const pet_alarm_t* a, int n) {
+    if (!s_ok) return;
+    esp_err_t err = n > 0 ? nvs_set_blob(s_nvs, "alarms", a, sizeof(pet_alarm_t) * (size_t)n) : nvs_erase_key(s_nvs, "alarms");
+    if (err == ESP_OK || err == ESP_ERR_NVS_NOT_FOUND) nvs_commit(s_nvs);
 }
 
 void store_set_timer(double unix_end) {

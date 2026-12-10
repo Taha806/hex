@@ -81,25 +81,32 @@ bool voice_take(const char** words) {
     return true;
 }
 
+// The idle tasks' watchdog checks, by core (bit 0 = core 0), switched off while the cores are flat out (loading
+// the model, making out words) and back on after. (Taking an idle task off the watchdog by hand leaves the
+// idle hook still feeding it, and that logs an error on every pass.)
+static void idle_watch(uint32_t cores) {
+    const esp_task_wdt_config_t cfg = {.timeout_ms = CONFIG_ESP_TASK_WDT_TIMEOUT_S * 1000, .idle_core_mask = cores,
+                                       .trigger_panic = false};
+    esp_task_wdt_reconfigure(&cfg);
+}
+
 static void finish(int result) {
     s_on = false;
     s_result = result;
 }
 
 static void voice_task(void* arg) {
-    // Load the model and its phrases with even small allocations sent to PSRAM for the time being.
-    // The model makes lots of little ones, which would otherwise eat the internal RAM that Wi-Fi and
-    // the drawing need. Loading keeps core 0 busy for several seconds, so core 0's idle task is taken
-    // off the watchdog until it's done.
-    TaskHandle_t idle0 = xTaskGetIdleTaskHandleForCore(0);
-    esp_task_wdt_delete(idle0);
+    // load the model and its phrases, with even small allocations put in PSRAM meanwhile (the model's
+    // many little ones would otherwise eat the internal RAM that Wi-Fi and the drawing need). It keeps
+    // core 0 busy for several seconds, so its idle task is let off the watchdog till it's done.
+    idle_watch(2);
     heap_caps_malloc_extmem_enable(0);
     srmodel_list_t* models = esp_srmodel_init("model");
     char* name = models ? esp_srmodel_filter(models, ESP_MN_PREFIX, ESP_MN_ENGLISH) : NULL;
     if (!name) {
         ESP_LOGE(TAG, "no English command model in the \"model\" partition");
         heap_caps_malloc_extmem_enable(CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL);
-        esp_task_wdt_add(idle0);
+        idle_watch(3);
         vTaskDelete(NULL);
         return;
     }
@@ -108,7 +115,7 @@ static void voice_task(void* arg) {
     if (!s_md) {
         ESP_LOGE(TAG, "couldn't start %s", name);
         heap_caps_malloc_extmem_enable(CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL);
-        esp_task_wdt_add(idle0);
+        idle_watch(3);
         vTaskDelete(NULL);
         return;
     }
@@ -129,8 +136,8 @@ static void voice_task(void* arg) {
     uint8_t* sb_store = heap_caps_malloc(sb_bytes + 1, MALLOC_CAP_SPIRAM);
     s_sb = sb_store ? xStreamBufferCreateStatic(sb_bytes, (size_t)s_chunk * sizeof(int16_t), sb_store, &sb_struct) : NULL;
     if (!buf || !s_sb) ESP_LOGE(TAG, "no room for its buffers (%s)", !buf ? "chunk" : "audio");
-    heap_caps_malloc_extmem_enable(CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL);  // back to the usual split (sdkconfig)
-    esp_task_wdt_add(idle0);
+    heap_caps_malloc_extmem_enable(CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL);  // (back to the usual)
+    idle_watch(3);
     const bool ok = buf && s_sb;
     ESP_LOGI(TAG, "%s: %d phrases, %d-sample chunks; free internal %u KB, PSRAM %u KB", name, s_n, s_chunk,
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
@@ -144,13 +151,57 @@ static void voice_task(void* arg) {
     vTaskDelete(NULL);
 }
 
+// When it runs out of time without deciding (most often a short phrase that's also the start of longer ones,
+// "set a timer" / "set a timer for five minutes": it waits for the rest), the sounds it did make out are
+// compared with every phrase's, and a clearly close one is taken
+static int sounds_dist(const char* a, const char* b) {  // edit distance, spaces ignored
+    char x[96], y[96];
+    int n = 0, m = 0;
+    for (; *a && n < 95; a++)
+        if (*a != ' ') x[n++] = *a;
+    for (; *b && m < 95; b++)
+        if (*b != ' ') y[m++] = *b;
+    int row[96];
+    for (int j = 0; j <= m; j++) row[j] = j;
+    for (int i = 1; i <= n; i++) {
+        int diag = row[0];
+        row[0] = i;
+        for (int j = 1; j <= m; j++) {
+            const int up = row[j];
+            int v = diag + (x[i - 1] != y[j - 1]);
+            if (up + 1 < v) v = up + 1;
+            if (row[j - 1] + 1 < v) v = row[j - 1] + 1;
+            row[j] = v;
+            diag = up;
+        }
+    }
+    return row[m];
+}
+static int closest_phrase(const char* raw) {
+    int len = 0;
+    for (const char* c = raw; *c; c++) len += *c != ' ';
+    if (len < 4) return -1;  // (too little to go on)
+    int best = -1, bd = 1 << 30, second = 1 << 30;
+    for (int i = 0; i < s_n; i++) {
+        const int d = sounds_dist(raw, s_phrases[i].sounds);
+        if (d < bd) {
+            if (best < 0 || strcmp(s_phrases[i].means, s_phrases[best].means)) second = bd;
+            bd = d, best = i;
+        } else if (d < second && strcmp(s_phrases[i].means, s_phrases[best].means)) {
+            second = d;
+        }
+    }
+    // exactly a phrase, or close (a sound in four off at most) and clearly closer than anything meaning something else
+    if (best < 0 || (bd > 0 && (bd * 4 > len || second - bd < 2))) return -1;
+    return best;
+}
+
 static void listen_task(void* arg) {
     const size_t chunk = (size_t)s_chunk * sizeof(int16_t);
-    TaskHandle_t idle[2] = {xTaskGetIdleTaskHandleForCore(0), xTaskGetIdleTaskHandleForCore(1)};
     for (;;) {
-        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);  // wait for voice_begin()
-        // Both cores are flat out while it listens, so their idle tasks come off the watchdog until it's done.
-        for (int c = 0; c < 2; c++) esp_task_wdt_delete(idle[c]);
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);  // (voice_begin)
+        // (the cores are flat out while it listens: their idle tasks are let off the watchdog till it's done)
+        idle_watch(0);
         s_mn->clean(s_md);
         const int64_t t0 = esp_timer_get_time();
         int64_t busy = 0;
@@ -181,6 +232,11 @@ static void listen_task(void* arg) {
         }
         if (result < 0) {  // log its best guess, to see what it made of what you said
             const esp_mn_results_t* r = s_mn->get_results(s_md);
+            const int near = r ? closest_phrase(r->raw_string) : -1;
+            if (near >= 0) {
+                result = near;
+                ESP_LOGI(TAG, "heard \"%s\" (close to \"%s\")", s_phrases[near].say, r->raw_string);
+            } else
             if (r && r->num > 0 && r->command_id[0] >= 0 && r->command_id[0] < s_n)
                 ESP_LOGI(TAG, "didn't catch that (best guess \"%s\", %.2f; heard \"%s\")", s_phrases[r->command_id[0]].say,
                          r->prob[0], r->raw_string);
@@ -193,7 +249,7 @@ static void listen_task(void* arg) {
         // If the finger is still down, wait for it to come up before reporting.
         while (!s_released && esp_timer_get_time() - t0 < 15000000) vTaskDelay(pdMS_TO_TICKS(20));
         finish(result);
-        for (int c = 0; c < 2; c++) esp_task_wdt_add(idle[c]);
+        idle_watch(3);
     }
 }
 

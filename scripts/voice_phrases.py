@@ -28,6 +28,62 @@ WORDS = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "sev
          60: "sixty", 90: "ninety"}
 
 
+# Focus sessions, the alarm clock, reminders: spelled by hand (from the words above), with what they mean
+HAND = [
+    ("focus", "FbKkZ", "focus"),  # (how it often hears "focus" on its own)
+    ("my alarms", "Mi cLnRMZ", "my alarms"),
+    ("show my alarms", "sb Mi cLnRMZ", "show my alarms"),
+    ("set a timer", "SfT c TiMk", "set a timer"),
+    ("start a timer", "STnRT c TiMk", "start a timer"),
+    ("set an alarm", "SfT aN cLnRM", "set an alarm"),
+    ("wake me up", "WdK Mm cP", "wake me up"),
+    ("remind me", "RmMiND Mm", "remind me"),
+    ("set a reminder", "SfT c RmMiNDk", "set a reminder"),
+    ("focus", "FbKcS", "focus"),
+    ("lets focus", "LfTS FbKcS", "focus"),
+    ("start a focus session", "STnRT c FbKcS SfscN", "focus"),
+    ("focus for fifteen minutes", "FbKcS FeR FgFTmN MgNcTS", "focus for 15 minutes"),
+    ("focus for thirty minutes", "FbKcS FeR vkTm MgNcTS", "focus for 30 minutes"),
+    ("focus for forty five minutes", "FbKcS FeR FeRTm FiV MgNcTS", "focus for 45 minutes"),
+    ("focus for fifty minutes", "FbKcS FeR FgFTm MgNcTS", "focus for 50 minutes"),
+    ("focus for an hour", "FbKcS FeR aN tk", "focus for 1 hour"),
+    ("stop focusing", "STnP FbKcSgl", "stop focusing"),
+    ("take a break", "TdK c BRdK", "take a break"),
+    ("wake me up at five", "WdK Mm cP aT FiV", "wake me up at 5:00 am"),
+    ("set an alarm for five", "SfT aN cLnRM FeR FiV", "set an alarm for 5:00"),
+    ("wake me up at five thirty", "WdK Mm cP aT FiV vkTm", "wake me up at 5:30 am"),
+    ("set an alarm for five thirty", "SfT aN cLnRM FeR FiV vkTm", "set an alarm for 5:30"),
+    ("wake me up at six", "WdK Mm cP aT SgKS", "wake me up at 6:00 am"),
+    ("set an alarm for six", "SfT aN cLnRM FeR SgKS", "set an alarm for 6:00"),
+    ("wake me up at six thirty", "WdK Mm cP aT SgKS vkTm", "wake me up at 6:30 am"),
+    ("set an alarm for six thirty", "SfT aN cLnRM FeR SgKS vkTm", "set an alarm for 6:30"),
+    ("wake me up at seven", "WdK Mm cP aT SfVcN", "wake me up at 7:00 am"),
+    ("set an alarm for seven", "SfT aN cLnRM FeR SfVcN", "set an alarm for 7:00"),
+    ("wake me up at seven thirty", "WdK Mm cP aT SfVcN vkTm", "wake me up at 7:30 am"),
+    ("set an alarm for seven thirty", "SfT aN cLnRM FeR SfVcN vkTm", "set an alarm for 7:30"),
+    ("wake me up at eight", "WdK Mm cP aT dT", "wake me up at 8:00 am"),
+    ("set an alarm for eight", "SfT aN cLnRM FeR dT", "set an alarm for 8:00"),
+    ("wake me up at eight thirty", "WdK Mm cP aT dT vkTm", "wake me up at 8:30 am"),
+    ("set an alarm for eight thirty", "SfT aN cLnRM FeR dT vkTm", "set an alarm for 8:30"),
+    ("wake me up at nine", "WdK Mm cP aT NiN", "wake me up at 9:00 am"),
+    ("set an alarm for nine", "SfT aN cLnRM FeR NiN", "set an alarm for 9:00"),
+    ("wake me up at nine thirty", "WdK Mm cP aT NiN vkTm", "wake me up at 9:30 am"),
+    ("set an alarm for nine thirty", "SfT aN cLnRM FeR NiN vkTm", "set an alarm for 9:30"),
+    ("cancel the alarm", "KaNScL jc cLnRM", "cancel the alarm"),
+    ("turn off the alarm", "TkN eF jc cLnRM", "turn off the alarm"),
+    ("stop the alarm", "STnP jc cLnRM", "stop the alarm"),
+    ("snooze", "SNoZ", "snooze"),
+    ("when is my alarm", "WfN gZ Mi cLnRM", "when is my alarm"),
+    ("remind me in five minutes", "RmMiND Mm gN FiV MgNcTS", "remind me in 5 minutes"),
+    ("remind me in ten minutes", "RmMiND Mm gN TfN MgNcTS", "remind me in 10 minutes"),
+    ("remind me in fifteen minutes", "RmMiND Mm gN FgFTmN MgNcTS", "remind me in 15 minutes"),
+    ("remind me in twenty minutes", "RmMiND Mm gN TWfNTm MgNcTS", "remind me in 20 minutes"),
+    ("remind me in thirty minutes", "RmMiND Mm gN vkTm MgNcTS", "remind me in 30 minutes"),
+    ("remind me in an hour", "RmMiND Mm gN aN tk", "remind me in 1 hour"),
+    ("cancel the reminder", "KaNScL jc RmMiNDk", "cancel the reminder"),
+]
+
+
 def phrases():
     out = [("what time is it", None), ("whats the time", "what's the time"), ("what is the time", None),
            ("tell me the time", None)]
@@ -45,6 +101,11 @@ def phrases():
     out += [(p, None) for p in ("how long is left", "how much time is left", "time left", "stop", "stop the timer",
                                 "cancel the timer", "cancel", "be quiet", "unmute", "good night", "good morning",
                                 "good boy", "good girl", "good job", "well done", "i love you", "love you")]
+    # the little tools
+    out += [(p, None) for p in ("roll a dice", "roll the dice", "roll a die", "flip a coin", "heads or tails",
+                                "yes or no", "should i do it", "start the stopwatch", "start a stopwatch",
+                                "stop the stopwatch", "stopwatch", "open the stopwatch",
+                                "how long has it been")]
     return out
 
 
@@ -54,6 +115,7 @@ def main():
     for say, means in phrases():
         sounds = "".join(ALPHABET[c] for c in g2p(say) if c in ALPHABET)
         rows.append((say, sounds, means or say))
+    rows += HAND
     path = os.path.join(os.path.dirname(__file__), "..", "firmware", "main", "voice_phrases.h")
     with open(path, "w") as f:
         f.write("// What the board listens for: the phrase, its sounds for the speech model, what it means to\n")

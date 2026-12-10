@@ -15,7 +15,7 @@
 // read P()[P_<ID>] where it matters in pet.cpp. Keys must stay under 28
 // characters (the firmware's flash records) and the table under 128 rows (its
 // button code copies all the values into float[128]). The group decides where
-// it lives: Layout, Shape, Color, Pupil and Shine make up the "look", which
+// it lives: Layout, Shape, Color and Pupil make up the "look", which
 // pet_roll and the presets rewrite and the firmware saves separately; anything
 // else is a setting that survives a new look.
 //
@@ -56,17 +56,11 @@
     X(PUPIL_COLOR2, "pupil.color2", "Other pupil color", "Color", COLOR, 0.f, 0.f, (float)0xD8403A, nullptr) \
                                                                                                            \
     X(PUPIL_ON, "pupil.on", "Pupil", "Pupil", BOOL, 0.f, 1.f, 1.f, nullptr)                                  \
-    X(PUPIL_SHAPE, "pupil.shape", "Shape", "Pupil", ENUM, 0.f, 10.f, 0.f, "Round|Slit|Acorn|Heart|Star|Ring|Diamond|Keyhole|Flower|Plus|Bolt") \
+    X(PUPIL_SHAPE, "pupil.shape", "Shape", "Pupil", ENUM, 0.f, 10.f, 0.f, "Round|Slit|Dome|Heart|Star|Ring|Diamond|Keyhole|Flower|Plus|Bolt") \
     X(PUPIL_SIZE, "pupil.size", "Size", "Pupil", FLOAT, 0.05f, 1.2f, 0.53f, nullptr)                         \
     X(PUPIL_ASPECT, "pupil.aspect", "Width", "Pupil", FLOAT, 0.06f, 1.5f, 1.f, nullptr)                     \
     X(PUPIL_X, "pupil.x", "Rest inward", "Pupil", FLOAT, -0.7f, 0.7f, 0.35f, nullptr)                        \
     X(PUPIL_Y, "pupil.y", "Rest height", "Pupil", FLOAT, -0.6f, 0.6f, -0.045f, nullptr)                        \
-                                                                                                           \
-    X(SHINE_ON, "shine.on", "Shine", "Shine", BOOL, 0.f, 1.f, 0.f, nullptr)                                  \
-    X(SHINE_SIZE, "shine.size", "Size", "Shine", FLOAT, 0.f, 0.6f, 0.16f, nullptr)                           \
-    X(SHINE_X, "shine.x", "X", "Shine", FLOAT, -1.f, 1.f, -0.32f, nullptr)                                   \
-    X(SHINE_Y, "shine.y", "Y", "Shine", FLOAT, -1.f, 1.f, 0.36f, nullptr)                                    \
-    X(SHINE_COLOR, "shine.color", "Color", "Shine", COLOR, 0.f, 0.f, (float)0xFFFFFF, nullptr)               \
                                                                                                            \
     X(D3_YAW, "d3.yaw", "Head turn (deg)", "3D", FLOAT, 0.f, 70.f, 50.f, nullptr)                            \
     X(D3_PITCH, "d3.pitch", "Head nod (deg)", "3D", FLOAT, 0.f, 70.f, 50.f, nullptr)                          \

@@ -1,29 +1,18 @@
 /*
- * Hex's eye engine: the public C API.
+ * Hex's eye engine (the DeskPet project) — portable C API.
  *
- * The engine is portable C++17 with no OS calls. It decides what the pet does
- * (moods, gaze, blinks, little idle stories, sleep), animates it with springs
- * and draws it. The host (the ESP32 firmware in firmware/, or a test program in
- * tools/) owns the hardware: it feeds in the time and sensor readings, and
- * sends the pixels the engine draws to a screen.
- *
- * A host's main loop, at its simplest:
+ * The same engine runs in the macOS studio app and on the device (ESP32-S3 +
+ * round AMOLED). It owns behavior, animation and rendering; the host only
+ * feeds time + sensor events and pushes pixels to a screen.
  *
  *   pet_t* p = pet_create(466, 466, seed);
  *   every frame:
- *     pet_feed_touch(p, down, x, y);      // and whichever other pet_feed_* it has
+ *     pet_look_at(p, x, y, 1);            // optional attention target
  *     pet_update(p, dt);
  *     pet_render(p, fb, stride, 0, 0, 466, 466, PET_FMT_RGB565_SWAPPED, 1);
  *
- * Everything else is optional: sound (pet_audio_render), haptics, the clock
- * and timer, a memory that survives power-offs, voice commands, friends, and
- * the parameter table for changing its look and personality. Senses you don't
- * have are simply never fed, and it gets by without them.
- *
- * Coordinates are "face units": the round display has radius 1, with the
- * origin at its centre and +y up. Call everything from one thread, apart from
- * the few functions that say otherwise (drawing on several cores,
- * pet_audio_render, pet_ear_process).
+ * Coordinates: "face units" — the display circle has radius 1, origin at the
+ * center, +y up.
  */
 #ifndef DESKPET_PET_H
 #define DESKPET_PET_H
@@ -101,7 +90,7 @@ typedef enum {
 typedef struct {
     const char* key;     /* stable id, e.g. "pupil.size": what flash storage, the serial console and tests use */
     const char* label;   /* a human name, for a settings screen */
-    const char* group;   /* its section; Layout, Shape, Color, Pupil and Shine together are the "look" */
+    const char* group;   /* its section; Layout, Shape, Color and Pupil together are the "look" */
     pet_param_type_t type;
     float min, max, def; /* range (pet_param_set clamps to it) and default */
     const char* options; /* enum choices separated by '|' (NULL otherwise) */
@@ -136,8 +125,10 @@ typedef struct {
     int holiday;                /* holiday eyes today: see pet_holiday_name (0 = none) */
     int fireworks;              /* fireworks in the sky right now (New Year's midnight) */
     int friend_near;            /* another Hex is near (see pet_friend_near) */
-    int playing;                /* with the friend: 0 nothing, 1 its eyes are visiting the friend, 2 on their
-                                   way back, 3 the friend's eyes are visiting here, 4 swapped colours, 5 copycat */
+    int playing;                /* with it: 0 nothing, 1 its eyes are visiting the friend, 2 on their way back,
+                                   3 the friend's eyes are visiting here, 4 swapped colours, 5 copycat */
+    int weather;                /* the weather it knows (pet_weather_t), and whether it's showing it now: */
+    int weather_showing;
     int listen_held;            /* 1 while the screen's double-tapped and held: the host listens for words then,
                                    and hands them to pet_heard once it's let go (see pet_listen) */
     int idle_mood;              /* its mood of the moment, left to itself (pet_idle_mood_name): it drifts */
@@ -160,11 +151,11 @@ typedef struct {
  * start-ups below. */
 pet_t* pet_create(int width, int height, uint32_t seed);
 /* The first boot, once in its life: a speck of light comes alive and swells
- * into a ball, and the ball divides into two eyes like a cell (stretching,
- * pinching in the middle, snapping apart) as the colours of its look flow in,
- * so set the look first. Then come its first moments: blinking, looking about,
- * a happy hop when it sees you. `one_in` is the look's rarity (rarer looks get
- * more sparkles). Touch has to wait until it's done. */
+ * into a ball, and the ball divides into its eyes like a cell (stretching,
+ * pinching in the middle, snapping), the colour of its look flowing in (set
+ * the look first). Then its first moments: blinking, looking about, a happy
+ * hop when it sees you. `one_in` is that look's rarity (more sparkles when
+ * rare). Touch waits until it's done. */
 void pet_play_boot(pet_t* pet, float one_in);
 /* Which first boot pet_play_boot plays. 0 is its own, the speck of light. 1 is
  * the classic: a black ball bounces round a white screen until it fills it,
@@ -172,7 +163,15 @@ void pet_play_boot(pet_t* pet, float one_in);
  * and come back with new ones, and the last pair closes, settles on its own
  * look, wakes up and looks round. Set it before pet_play_boot. */
 void pet_set_boot_style(pet_t* pet, int style);
-/* Every power-on after the first: it starts asleep and does a tired wake-up. */
+/* Every power-on after the first (pet_play_boot is the first): in the dark a
+ * speck of light breathes, quicker and quicker, and pops. It swells into a
+ * little Saturn with a ring swinging round it; the ring snaps and its two ends
+ * land as the eyes, already wearing its look (so set the look first). A blink,
+ * and on with its day: about 3.5 s in all. Touch waits until it's done. The
+ * pixel faces have no Saturn and do the tired wake-up instead. */
+void pet_play_poweron(pet_t* pet);
+/* It starts asleep and does a tired wake-up: the end of a nap, say when you
+ * wake the board from its power nap. */
 void pet_play_wakeup(pet_t* pet);
 /* New eyes, with a show: the eyes run together and melt into the ball of
  * light, it swirls, and it splits again into `values` (a full parameter array,
@@ -201,8 +200,26 @@ void pet_render(pet_t* pet, void* dst, int dst_stride_bytes, int x, int y, int w
  * readings aren't turned: the host turns those upright itself before feeding
  * them. 90 and 270 need a square screen. */
 void pet_set_screen_turn(pet_t* pet, int degrees);
-/* The box round every pixel that changed since the last call. Returns 0 if
- * nothing did, so there's nothing to send. */
+/* The weather outside (the host fetches it). It shows it on itself, Vector style, when asked:
+ * triple-press BOOT (pet_feed_button), or pet_show_weather. Cloudy: clouds drift over its eyes and it's annoyed. Rain: a cloud rains on it, the
+ * drops splash on its eyes and it's glum. Thunder: a dark cloud, a bolt and a flash: scared.
+ * Snow: flakes, delighted. Clear: a sun with turning rays and a happy squint (a moon at night).
+ * Fog: a haze drifts across and it gets sleepy. No words. */
+typedef enum {
+    PET_WEATHER_NONE = 0,
+    PET_WEATHER_CLEAR,
+    PET_WEATHER_CLOUDY,
+    PET_WEATHER_RAIN,
+    PET_WEATHER_THUNDER,
+    PET_WEATHER_SNOW,
+    PET_WEATHER_FOG,
+    PET_WEATHER_COUNT
+} pet_weather_t;
+void pet_set_weather(pet_t* pet, pet_weather_t weather, float temp_c, int is_day);
+void pet_show_weather(pet_t* pet);                                  /* now (if it knows it) */
+void pet_preview_weather(pet_t* pet, pet_weather_t weather, int is_day);  /* the Studio: set it and show it */
+const char* pet_weather_name(int weather);
+/* Union of pixels that changed since the last call. Returns 0 if nothing did. */
 int pet_take_dirty_rect(pet_t* pet, int* x, int* y, int* w, int* h);
 /* The same, split into up to `max` rectangles (x, y, w, h each in xywh, topmost
  * first) when that's much less to redraw than one box round everything:
@@ -270,8 +287,8 @@ void pet_event(pet_t* pet, pet_event_t event, float intensity);
 void pet_poke(pet_t* pet, float x, float y, float intensity);
 /* How it feels, 0..1 each. These drift on their own and get nudged by what
  * happens (petting raises joy, shaking lowers it, being left alone tires it),
- * and they blend into its resting face, blink rate and tempo. This sets them
- * now; they relax back over the next half-minute or so. */
+ * and blend into the resting face, blink rate and tempo. This sets them now;
+ * they relax back over the next half-minute or so. */
 void pet_set_feel(pet_t* pet, float joy, float energy, float focus);
 void pet_get_state(const pet_t* pet, pet_state_t* out);
 const char* pet_expr_name(int expr);
@@ -313,8 +330,7 @@ const char* pet_event_name(int event);
 
 /* Little idle animations (looking around, a sigh, a sneeze, a daydream...).
  * With auto on it plays them by itself now and then when nobody is playing
- * with it ("pers.idle" sets how often); this plays one on demand, -1 = a
- * random one. */
+ * with it (see "pers.idle"); this plays one on demand, -1 = a random one. */
 int pet_idle_anim_count(void);
 const char* pet_idle_anim_name(int index);
 void pet_play_idle_anim(pet_t* pet, int index);
@@ -411,6 +427,34 @@ float pet_timer_remaining(const pet_t* pet);    /* seconds, < 0 = none */
  * rings if that was in the last 5 minutes, and is forgotten otherwise. */
 double pet_timer_end(const pet_t* pet);
 void pet_timer_restore(pet_t* pet, double unix_end);
+/* Focus sessions ("focus"): a timer of quiet work (it keeps calm and makes no idle sounds),
+ * a happy ding at the end, then a 5 minute break (every 4th: 15). When the break's over it
+ * perks up and a BOOT click (or "focus") starts the next. seconds 0: the last length (25 min). */
+void pet_focus_start(pet_t* pet, float seconds);
+/* The alarm clock ("wake me up at 7"): up to 4 alarms, each maybe every day, each on or
+ * off. Ringing, a BOOT click snoozes it (9 min) and a touch / "stop" turns it off; nobody
+ * there, it snoozes itself (3 times). A one-off that's rung stays in the list, off.
+ * "my alarms" (or pet_show_alarms) shows the list on its screen: tap a time to wind it to
+ * another, its switch to turn it on or off, the loop beside it for every day, swipe it
+ * away to delete it, + for a new one; BOOT or a shake puts it away.
+ * Keep them through a power-off: save pet_alarms_get()'s list and hand it back with
+ * pet_alarms_restore() once it has the time (that returns 0 until it does). minutes: past
+ * midnight, local. */
+typedef struct {
+    int minutes;
+    int daily;
+    int on;
+    double at;  /* when it next rings, UTC seconds (0: off) */
+} pet_alarm_t;
+#define PET_ALARMS_MAX 4
+void pet_alarm_set(pet_t* pet, int minutes, int daily);  /* a new one (the same time: that one, on) */
+void pet_alarm_cancel(pet_t* pet);                        /* the ringing one, or the next one on */
+int pet_alarms_get(const pet_t* pet, pet_alarm_t* out, int max);  /* how many there are */
+int pet_alarms_restore(pet_t* pet, const pet_alarm_t* alarms, int n);
+void pet_show_alarms(pet_t* pet);
+/* The soonest it needs to be awake for (a timer, focus session, alarm or reminder; UTC
+ * seconds, 0 = nothing): a host that sleeps should wake by then. */
+double pet_next_wake(const pet_t* pet);
 
 /* ---------------------------------------------------------------- optional: output besides the picture
  * Sound: little clicks, ticks, chimes and chirps, synthesised here so every
@@ -420,13 +464,12 @@ void pet_timer_restore(pet_t* pet, double unix_end);
 int pet_audio_render(pet_t* pet, int16_t* out, int frames, int sample_rate);
 
 /* Haptics: how hard a vibration motor should be running right now, 0..1
- * (scaled by "sense.haptics"). Read it once a frame after pet_update() and drive
- * the motor with it. There are taps (pokes, knocks), purring while it's petted,
- * a stutter while it shivers (cold, scared, yawning), a wobble while it's dizzy,
- * heartbeats during the first boot, a trembling strain as the ball divides, a
- * pop as it snaps and a thunk as the eyes land, and a rising buzz through the
- * factory-reset hold. Every pulse lasts at least the frame it falls in, so a
- * slow frame rate can't swallow one. */
+ * (scaled by "sense.haptics"). Read it once per frame after pet_update() and
+ * drive the motor with it. It holds taps (pokes, knocks), purring while
+ * petted, a stutter while it shivers (cold, scared, yawning), a wobble while
+ * dizzy, heartbeats in the boot activation, a trembling strain as the ball
+ * divides and a pop as it snaps (and a thunk as the eyes land), and a rising buzz during the
+ * factory-reset hold. Every pulse is held for at least the frame it falls in. */
 float pet_haptic(pet_t* pet);
 
 /* More senses (see "the senses" above). Temperature: "sense.cold" and
@@ -464,8 +507,8 @@ void pet_button_cancel(pet_t* pet);
  * does, 0 just sets it (e.g. restoring the saved setting at start-up). */
 void pet_set_muted(pet_t* pet, int muted, int animate);
 /* No speaker at all (a no-audio build): it stays muted for good, and the
- * triple press and "be quiet" / "unmute" do nothing, not even show the speaker
- * sign. Set it right after pet_create, before anything can make a sound. */
+ * triple press and "be quiet" / "unmute" do nothing (no speaker sign either).
+ * Set it right after pet_create, before anything can make a sound. */
 void pet_set_silent(pet_t* pet, int silent);
 
 /* ---------------------------------------------------------------- optional: voice commands
@@ -479,16 +522,21 @@ void pet_set_silent(pet_t* pet, int silent);
  *   pet_listen(pet, 1)  the button went down: it perks up (a boop) and its
  *                       pupils bob with your voice while it listens
  *   pet_listen(pet, 0)  the button came up: it waits a moment for the words
- *   pet_heard(pet, s)   what the recogniser heard. Understood: a nod and an
- *                       "mm-hm" chirp, then it does it. Not understood: a tilt
- *                       of the head and a "huh?" chirp, and it does nothing.
- * What it understands (pet_parse_command has the full table):
+ *   pet_heard(pet, s)   what the recognizer heard. Understood: a nod and an
+ *                       "mm-hm", then it does it. Not understood: a tilt of the
+ *                       head and a "huh?", and it does nothing.
  * "what time is it", "what's the time"     -> shows the time
  * "get a 5 minute timer", "set a timer for 90 seconds", "an hour and a half"
  *                                           -> starts a timer
  * "how long is left", "time left"          -> shows the timer
  * "stop", "cancel the timer"               -> stops it (or the alarm)
- * "be quiet" / "unmute"; "good night"; "good morning"; "good boy", "good job", "love you" */
+ * "be quiet" / "unmute"; "good night"; "good morning"; "good boy", "good job", "love you"
+ * "roll a dice"; "flip a coin" / "heads or tails"; "yes or no" / "should I..."
+ * "start the stopwatch", "stop the stopwatch", "how long has it been"
+ * "focus", "focus for 50 minutes", "pomodoro"; "take a break"
+ * "wake me up at 7", "set an alarm for 6:30 am every day", "cancel the alarm", "snooze", "when's my alarm"
+ * "remind me in 20 minutes", "remind me at 3", "cancel the reminder"
+ * with no time said ("set a timer", "focus", "set an alarm", "remind me"): wind it round the edge, then tap */
 typedef enum {
     PET_CMD_NONE = 0,
     PET_CMD_TIME,
@@ -499,8 +547,33 @@ typedef enum {
     PET_CMD_UNMUTE,
     PET_CMD_SLEEP,  /* "good night": it settles down to sleep (and learns that's your bedtime) */
     PET_CMD_PRAISE,
-    PET_CMD_MORNING /* "good morning": a happy hello, a bit less groggy */
+    PET_CMD_MORNING, /* "good morning": a happy hello, a bit less groggy */
+    PET_CMD_DICE,    /* "roll a dice": its eyes run together into a die, which tumbles and lands */
+    PET_CMD_COIN,    /* "flip a coin", "heads or tails": a coin, flipped (heads a little Saturn, tails his eyes) */
+    PET_CMD_YESNO,   /* "yes or no?", "should I...": it has a think, then a tick or a cross */
+    PET_CMD_STOPWATCH,      /* "start the stopwatch": counts up; its eyes show it for a moment */
+    PET_CMD_STOPWATCH_STOP, /* "stop the stopwatch" (plain "stop" too, with no timer going) */
+    PET_CMD_STOPWATCH_SHOW, /* "how long has it been" ("how long is left" too, with no timer going) */
+    PET_CMD_FOCUS,      /* "focus (for 50 minutes)": a focus session (25 min if not said), then a break */
+    PET_CMD_BREAK,      /* "take a break": a break (5 min if not said) */
+    PET_CMD_ALARM,      /* "wake me up at 7": the alarm clock (the time: see PET_CLOCK_ARG) */
+    PET_CMD_ALARM_OFF,  /* "cancel the alarm" (or stops it ringing) */
+    PET_CMD_ALARM_SHOW, /* "when's my alarm": its eyes show the time it's set for */
+    PET_CMD_SNOOZE,     /* "snooze": the alarm again in 9 minutes */
+    PET_CMD_REMIND,     /* "remind me in 20 minutes": a gentle nudge then (the seconds) */
+    PET_CMD_REMIND_AT,  /* "remind me at 3": a gentle nudge then (the time: see PET_CLOCK_ARG) */
+    PET_CMD_REMIND_OFF, /* "cancel the reminder" */
+    PET_CMD_ALARMS,     /* "my alarms": the list (tap a time to wind it, its switch for on / off, swipe away) */
+    PET_CMD_DIAL        /* "set a timer", "focus", "set an alarm", "remind me" with no time said: its eyes show
+                           one (the last used) and you wind it round the edge to any time, then tap or BOOT.
+                           The number: 0 a timer, 1 a focus session, 2 the alarm, 3 a reminder; + 10 every day */
 } pet_command_t;
+/* An alarm or reminder's time, as pet_parse_command gives it: minutes past midnight
+ * (local), + 1440 if it was sure of am / pm (otherwise whichever comes next), + 2880 if
+ * it's every day. */
+#define PET_CLOCK_ARG_MIN(v) ((int)(v) % 1440)
+#define PET_CLOCK_ARG_FIXED(v) ((((int)(v) / 1440) & 1) != 0)
+#define PET_CLOCK_ARG_DAILY(v) ((int)(v) >= 2880)
 void pet_listen(pet_t* pet, int listening);
 pet_command_t pet_heard(pet_t* pet, const char* words);
 /* The command table on its own, with no side effects: which command, and for
@@ -519,12 +592,12 @@ pet_command_t pet_parse_command(const char* words, float* timer_seconds);
  * shown as UI; it's all in how it behaves.
  *
  * It needs the wall clock (pet_feed_time) for anything across days or power
- * cycles. The host keeps a blob of up to PET_MEMORY_MAX bytes in storage:
- *   at start-up:    pet_memory_load() the saved blob (nothing saved: it's new)
- *   every frame:    if pet_memory_should_save(), store pet_memory_save()'s bytes
- *                   (it asks every few minutes once something has changed,
- *                   when it falls asleep, and soon after anything big)
- *   factory reset:  pet_memory_new() with a fresh seed, for a brand-new personality */
+ * cycles. The host keeps a blob of up to PET_MEMORY_MAX bytes:
+ *   at start-up:  pet_memory_load() the saved blob (nothing saved: it's new);
+ *   every frame:  if (pet_memory_should_save()) save pet_memory_save()'s bytes
+ *                 (it asks every few minutes once something changed, when it
+ *                 falls asleep, and soon after anything big);
+ *   factory reset: pet_memory_new() with a fresh seed: a brand-new personality. */
 #define PET_MEMORY_MAX 512
 int pet_memory_save(pet_t* pet, void* out, int capacity); /* bytes written (0 = too small) */
 int pet_memory_load(pet_t* pet, const void* data, int size); /* 1 = remembered; 0 = not valid, unchanged */
@@ -603,7 +676,7 @@ const char* pet_preset_name(int index);
 void pet_preset_values(int index, float* out_values);
 /* A random new look, gacha style: a shape, a palette and a pupil, each with its
  * own odds. It rewrites only the look's values in io_values (the Layout, Shape,
- * Color, Pupil and Shine groups) and leaves the rest, so personality and
+ * Color and Pupil groups) and leaves the rest, so personality and
  * tuning survive. The same seed always gives the same look. */
 void pet_roll(uint32_t seed, float* io_values, pet_roll_t* out);
 

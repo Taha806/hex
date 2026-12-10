@@ -27,16 +27,18 @@
 
 #include "pet.h"
 
-typedef enum { CON_HELP, CON_GET, CON_SET, CON_STATE, CON_ROLL, CON_MUTE, CON_BATTERY } console_kind_t;
+typedef enum { LINK_HELLO, LINK_GET, LINK_SET, LINK_STATE, LINK_ROLL, LINK_MUTE, LINK_NEAR, LINK_FRIEND, LINK_BATTERY } link_kind_t;
 
 typedef struct {
-    console_kind_t kind;
+    link_kind_t kind;
     char key[28];
     float value;
-} console_cmd_t;
+    uint32_t id;
+    char text[164];  // (a friend's message)
+} link_cmd_t;
 
-// Called from the serial reader task. Returns true if the line was one of ours, with `out` filled
-// in; the command itself runs later on the pet task (console_handle), so it never races the frame.
-bool console_parse(const char* line, console_cmd_t* out);
-void console_handle(pet_t* pet, const console_cmd_t* cmd);  // on the pet task
-void console_update(pet_t* pet);                            // on the pet task, every frame (saves changes)
+// Parse one line (the serial task). True if it was a link command (filled in for the pet task).
+bool link_parse(const char* line, link_cmd_t* out);
+void link_handle(pet_t* pet, const link_cmd_t* cmd);  // the pet task
+void link_update(pet_t* pet);                         // the pet task, every frame: saves what changed, a moment later
+bool link_cable_friend(void);                         // the Mac on the cable has its Hex near (it wins over Bluetooth)

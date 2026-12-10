@@ -180,7 +180,7 @@ int listenChecks() {
                 pet_feed_sound(s.q, noisy ? -45.f : -55.f);
                 if (noisy) pet_feed_sound_direction(s.q, side ? 0.8f : -0.8f, 0.6f);
                 const float x = s.state().gaze_x;
-                if (std::fabs(x) > std::fabs(most)) most = x;
+                if (a < 1.f && std::fabs(x) > std::fabs(most)) most = x;  // (its turn to the sound, not a later look of its own)
             });
             gx[side] = most;
         }
@@ -606,7 +606,7 @@ int listenChecks() {
             step();
             int n;
             const float x = centroid(a, 0xFF8040, n);  // a's eyes, leaving its own screen
-            if (!sawLeave && n > 200 && std::fabs(x) > 0.3f) sawLeave = true, aLeave = x;
+            if (!sawLeave && n > 200 && std::fabs(x) > 0.5f) sawLeave = true, aLeave = x;  // (clearly on its way: idle drift alone reaches ~0.3)
             const float gx = centroid(b, 0xFF8040, n);  // a's eyes, arriving on b's
             if (!sawEnter && n > 30) sawEnter = true, bEnter = gx;
         }
@@ -614,7 +614,7 @@ int listenChecks() {
         pet_destroy(b);
         std::snprintf(d, sizeof d, "a left its screen toward x %.2f (b's on its left), came in on b's at x %.2f (a's on its right)",
                       aLeave, bEnter);
-        failures += report("friends: which side, by ear", sawLeave && aLeave < -0.3f && sawEnter && bEnter > 0.4f, d);
+        failures += report("friends: which side, by ear", sawLeave && aLeave < -0.5f && sawEnter && bEnter > 0.4f, d);
     }
     return failures;
 }

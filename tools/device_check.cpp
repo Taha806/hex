@@ -28,10 +28,53 @@ namespace {
 
 const int W = 466, BAND = 8;
 
+// The board draws in bands, and a band with only the eyes in it takes a shortcut straight to RGB565: anything
+// else on screen has to stop that shortcut, or that band misses it. Whole frame vs. 8-row half-width bands.
+int bandsMatchWhole(pet_t* p, const char* what) {
+    std::vector<uint16_t> a(W * W), b(W * W);
+    pet_render(p, a.data(), W * 2, 0, 0, W, W, PET_FMT_RGB565_SWAPPED, 1);
+    for (int y = 0; y < W; y += BAND)
+        for (int x = 0; x < W; x += W / 2)
+            pet_render(p, b.data() + y * W + x, W * 2, x, y, W / 2, y + BAND > W ? W - y : BAND, PET_FMT_RGB565_SWAPPED, 1);
+    int bad = 0;
+    for (int i = 0; i < W * W; i++) bad += a[i] != b[i];
+    std::printf("%-30s %s", what, bad ? "FAIL" : "ok");
+    if (bad) std::printf(" (%d px differ)", bad);
+    std::printf("\n");
+    return bad != 0;
+}
+
+int bandChecks() {
+    int failures = 0;
+    pet_t* p = pet_create(W, W, 7);
+    double now = 1.8e9;
+    auto run = [&](int frames, int touch, float x, float y) {
+        for (int i = 0; i < frames; i++) {
+            now += 1.0 / 30.0;
+            pet_feed_time(p, now, 0);
+            pet_feed_touch(p, touch, x, y);
+            pet_update(p, 1.f / 30.f);
+        }
+    };
+    run(90, 0, 0.f, 0.f);
+    pet_timer_start(p, 600.f);
+    run(60, 0, 0.f, 0.f);
+    failures += bandsMatchWhole(p, "bands: the timer's ring");
+    pet_timer_stop(p);
+    run(60, 0, 0.f, 0.f);
+    pet_heard(p, "set an alarm");
+    run(90, 0, 0.f, 0.f);
+    failures += bandsMatchWhole(p, "bands: the dial");
+    run(30, 1, 0.42f, 0.1f);
+    failures += bandsMatchWhole(p, "bands: the dial, being wound");
+    pet_destroy(p);
+    return failures;
+}
+
 }  // namespace
 
 int deviceChecks() {
-    int failures = 0;
+    int failures = bandChecks();
     pet_t* q = pet_create(W, W, 17);
     pet_scratch_t* sc[2] = {pet_scratch_create(), pet_scratch_create()};
     std::vector<uint16_t> band(W * BAND);
@@ -50,7 +93,8 @@ int deviceChecks() {
         {"poked (squeeze, delighted)", 3.f, [&](float a) { tap(a, 0.2f); }},
         {"petted (purr, bliss)", 4.f, [&](float a) { pet_feed_touch(q, a < 2.5f, 0.25f * std::sin(a * 7.f), 0.f); }},
         {"first-boot reveal", 9.f, [&](float a) { if (a < 0.01f) pet_play_boot(q, 30.f); }},
-        {"clock: eyes melt into digits", 3.5f, [&](float a) { if (a < 0.01f) pet_show_time(q); }},
+        {"power-on (the little Saturn)", 4.f, [&](float a) { if (a < 0.01f) pet_play_poweron(q); }},
+        {"clock: the time pops out", 3.5f, [&](float a) { if (a < 0.01f) pet_show_time(q); }},
         {"timer counting down, alarm", 6.f, [&](float a) {
              if (a < 0.01f) pet_timer_start(q, 4.f);
              if (a > 0.5f && a < 0.52f) pet_show_timer(q);
@@ -88,6 +132,13 @@ int deviceChecks() {
              if (a < 0.01f) pet_memory_time_travel(q, 3 * 86400.0);
              if (a > 0.1f) pet_look_at(q, 0.1f * std::sin(a * 5.f), 0.f, 1.f);
          }},
+        {"stopwatch running (hundredths)", 4.f, [&](float a) {
+             if (a < 0.01f) pet_heard(q, "start the stopwatch");
+             if (a > 3.9f) pet_event(q, PET_EVENT_SHAKE, 0.8f);
+         }},
+        {"dice: a cube tumbling", 6.f, [&](float a) { if (a < 0.01f) pet_heard(q, "roll a dice"); }},
+        {"coin flip (the Saturn)", 5.f, [&](float a) { if (a < 0.01f) pet_heard(q, "flip a coin"); }},
+        {"yes or no (tick)", 5.f, [&](float a) { if (a < 0.01f) pet_heard(q, "yes or no"); }},
         {"listening, then the clock", 5.f, [&](float a) {
              if (a < 0.01f) pet_listen(q, 1);
              pet_feed_sound(q, a < 1.5f ? -30.f + 8.f * std::sin(a * 20.f) : -55.f);
@@ -133,7 +184,7 @@ int deviceChecks() {
         ph.dirty /= frames;
     }
     const double base = phases[0].avg;
-    std::printf("on the board, simulated (this computer's times; per frame, both cores' bands added up):\n");
+    std::printf("on the board, simulated (this Mac's times; per frame, both cores' bands added up):\n");
     double worstRatio = 0;
     for (const Phase& ph : phases) {
         const double ratio = ph.avg / base;
@@ -152,7 +203,9 @@ int deviceChecks() {
     // internal RAM. If you change the firmware's buffers or stacks, update these figures to match.
     const double firmware = 105 + 10 + 30 + 15 + 36 + 12 + 8, used = firmware + 2 * peakScratch / 1024.0;
     std::printf("  internal RAM: ~%.0f of 341 KB in use at the most (the pet's %zu KB in PSRAM)\n", used, petB / 1024);
-    const bool ok = used < 330 && worstRatio < 4.0 && peakScratch < 2 * 24 * 1024;
+    // (x6: plain eyes go straight to RGB565 (Direct565), about 40% cheaper than through the 16-bit band
+    // the overlays still need, so the same absolute cost now reads as a bigger multiple of idle)
+    const bool ok = used < 330 && worstRatio < 6.0 && peakScratch < 2 * 24 * 1024;
     std::printf("%-30s %s (heaviest feature x%.1f the idle frame; RAM ~%.0f KB of 341)\n", "fits the board",
                 ok ? "ok" : "FAIL", worstRatio, used);
     failures += !ok;

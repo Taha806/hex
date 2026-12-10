@@ -13,6 +13,7 @@
 
 #include "esp_attr.h"
 #include "esp_event.h"
+#include "esp_http_client.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "esp_mac.h"
@@ -25,6 +26,7 @@
 #include "freertos/event_groups.h"
 #include "freertos/task.h"
 #include "lwip/sockets.h"
+#include "radio.h"
 #include "store.h"
 #include "wallclock.h"
 
@@ -33,11 +35,10 @@ static const char* TAG = "wifi";
 // How often it fetches the time. The RTC chip keeps time well between syncs, so once a day is
 // plenty; more often just costs battery.
 #define SYNC_EVERY_S (24 * 3600)
-// When none of its networks is in range, the first retry is this long after (then 2x, then 4x).
-#define RETRY_AWAY_S (30 * 60)
-#define SETUP_FOR_S (5 * 60)      // how long the setup access point stays up waiting for a phone
-#define JOIN_TIMEOUT_MS 15000     // per round of tries at joining a network
-#define SNTP_TIMEOUT_MS 10000     // waiting for an answer from pool.ntp.org
+#define WEATHER_EVERY_S (30 * 60)
+#define SETUP_FOR_S (5 * 60)
+#define JOIN_TIMEOUT_MS 15000
+#define SNTP_TIMEOUT_MS 10000
 
 enum { EV_GOT_IP = 1, EV_FAILED = 2, EV_SETUP = 4, EV_CANCEL = 8, EV_SAVED = 16 };
 static EventGroupHandle_t s_ev;
@@ -46,8 +47,12 @@ static volatile wifi_setup_t s_state;
 static volatile int s_result;
 static char s_qr[96];
 static char s_ap_ssid[16], s_ap_pass[12];
-static char s_new_ssid[33], s_new_pass[65], s_new_tz[64];
+static char s_new_ssid[33], s_new_pass[65], s_new_tz[64], s_new_town[48], s_new_zone[48];
 
+// the weather, for the pet task to take (wifi_weather_take)
+static volatile bool s_wx_new;
+static volatile int s_wx_kind, s_wx_day;
+static volatile float s_wx_temp;
 static int s_retries;
 
 // The networks he could see when setup started, listed on the page (strongest first).
@@ -75,9 +80,11 @@ static void on_wifi(void* arg, esp_event_base_t base, int32_t id, void* data) {
 }
 
 static bool wifi_on(wifi_mode_t mode) {
+    radio_hold(RADIO_HOLD_WIFI, true);  // (Bluetooth waits: they'd share the radio and the fast memory)
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     if (esp_wifi_init(&cfg) != ESP_OK) {
         ESP_LOGW(TAG, "no memory for Wi-Fi just now");
+        radio_hold(RADIO_HOLD_WIFI, false);
         return false;
     }
     esp_wifi_set_storage(WIFI_STORAGE_RAM);  // the networks live in store.c, not in the driver's own NVS
@@ -88,6 +95,7 @@ static bool wifi_on(wifi_mode_t mode) {
 static void wifi_off(void) {
     esp_wifi_stop();
     esp_wifi_deinit();
+    radio_hold(RADIO_HOLD_WIFI, false);
 }
 
 // Join a network and wait for an address. If the first round of tries fails it waits 1.5 s and has
@@ -124,8 +132,13 @@ static bool join_once(const char* ssid, const char* pass) {
 static bool fetch_time(const char* tz, bool show) {
     esp_sntp_config_t cfg = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
     cfg.start = true;
-    if (esp_netif_sntp_init(&cfg) != ESP_OK) return false;
+    wallclock_hold(true);  // (the new time lands before the RTC has it: don't put it "right" from the RTC)
+    if (esp_netif_sntp_init(&cfg) != ESP_OK) {
+        wallclock_hold(false);
+        return false;
+    }
     const bool ok = esp_netif_sntp_sync_wait(pdMS_TO_TICKS(SNTP_TIMEOUT_MS)) == ESP_OK;
+    if (!ok) wallclock_hold(false);  // (on success, setting the clock lets go)
     if (ok) {
         struct timeval tv;
         gettimeofday(&tv, NULL);
@@ -138,9 +151,147 @@ static bool fetch_time(const char* tz, bool show) {
     return ok;
 }
 
-// Join the strongest of its known networks that's in range. It scans first, tries the ones it saw
-// from strongest to weakest, and then tries the rest anyway in case the scan missed one (hidden
-// networks, or a router that was slow to answer).
+// ------------------------------------------------------------ the weather
+//
+// Open-Meteo: free, no account or key, and plain HTTP (no TLS: that would need ~40 KB of fast RAM
+// for a few seconds). Its "current" weather, as a WMO code, the temperature and whether it's day.
+
+static int http_get(const char* url, char* out, int cap) {
+    esp_http_client_config_t cfg = {.url = url, .timeout_ms = 8000, .buffer_size = 1024};
+    esp_http_client_handle_t c = esp_http_client_init(&cfg);
+    if (!c) return -1;
+    int n = -1;
+    if (esp_http_client_open(c, 0) == ESP_OK) {
+        esp_http_client_fetch_headers(c);
+        if (esp_http_client_get_status_code(c) == 200) {
+            n = 0;
+            for (int r; n < cap - 1 && (r = esp_http_client_read(c, out + n, cap - 1 - n)) > 0;) n += r;
+            out[n] = 0;
+        }
+    }
+    esp_http_client_cleanup(c);
+    return n;
+}
+
+// a number after "key": in JSON (from p on)
+static bool json_num(const char* p, const char* key, double* v) {
+    char k[40];
+    snprintf(k, sizeof(k), "\"%s\":", key);
+    const char* q = p ? strstr(p, k) : NULL;
+    if (!q) return false;
+    *v = strtod(q + strlen(k), NULL);
+    return true;
+}
+
+static int weather_of_wmo(int c) {
+    if (c <= 1) return 1;                                   // clear (mainly clear)
+    if (c <= 3) return 2;                                   // partly cloudy, overcast
+    if (c == 45 || c == 48) return 6;                       // fog
+    if ((c >= 51 && c <= 67) || (c >= 80 && c <= 82)) return 3;  // drizzle, rain, showers
+    if ((c >= 71 && c <= 77) || c == 85 || c == 86) return 5;    // snow
+    if (c >= 95) return 4;                                  // thunder
+    return 2;
+}
+
+static bool fetch_weather(void) {
+    float lat, lon;
+    if (!store_get_place(&lat, &lon, NULL, 0)) return false;
+    char url[200];
+    snprintf(url, sizeof(url),
+             "http://api.open-meteo.com/v1/forecast?latitude=%.3f&longitude=%.3f&current=weather_code,temperature_2m,is_day",
+             lat, lon);
+    static char body[1536];
+    if (http_get(url, body, sizeof(body)) <= 0) {
+        ESP_LOGW(TAG, "no weather just now");
+        return false;
+    }
+    const char* cur = strstr(body, "\"current\":{");
+    double code, temp, day;
+    if (!json_num(cur, "weather_code", &code) || !json_num(cur, "temperature_2m", &temp) || !json_num(cur, "is_day", &day))
+        return false;
+    s_wx_kind = weather_of_wmo((int)code);
+    s_wx_temp = (float)temp;
+    s_wx_day = day > 0.5;
+    s_wx_new = true;
+    ESP_LOGI(TAG, "the weather: code %d (%s), %.1f C", (int)code, s_wx_day ? "day" : "night", temp);
+    return true;
+}
+
+// a string after "key": in JSON (from p, before end)
+static void json_str(const char* p, const char* end, const char* key, char* out, size_t n) {
+    out[0] = 0;
+    char k[40];
+    snprintf(k, sizeof(k), "\"%s\":\"", key);
+    const char* q = p ? strstr(p, k) : NULL;
+    if (!q || (end && q > end)) return;
+    q += strlen(k);
+    size_t i = 0;
+    while (q[i] && q[i] != '"' && i < n - 1) out[i] = q[i], i++;
+    out[i] = 0;
+}
+
+// A town -> where it is (Open-Meteo's geocoding), kept for the weather. Several places share a
+// name (Boston), so it asks for the ten biggest and takes, in order: the one in the country named
+// after a comma ("Boston, UK"), the one in the phone's time zone (sent by the setup page), else
+// the biggest.
+static bool find_town(const char* town, const char* zone) {
+    char name[64], country[48] = {0};
+    strlcpy(name, town, sizeof(name));
+    char* comma = strchr(name, ',');
+    if (comma) {
+        *comma = 0;
+        const char* c = comma + 1;
+        while (*c == ' ') c++;
+        strlcpy(country, c, sizeof(country));
+        for (char* e = name + strlen(name); e > name && e[-1] == ' ';) *--e = 0;
+    }
+    if (!strcasecmp(country, "uk") || !strcasecmp(country, "england") || !strcasecmp(country, "scotland") ||
+        !strcasecmp(country, "wales") || !strcasecmp(country, "britain") || !strcasecmp(country, "great britain"))
+        strcpy(country, "GB");
+    if (!strcasecmp(country, "usa") || !strcasecmp(country, "america")) strcpy(country, "US");
+    char q[160] = {0};
+    for (size_t i = 0, k = 0; name[i] && k + 4 < sizeof(q); i++) {  // (URL-encoded)
+        const unsigned char ch = (unsigned char)name[i];
+        if (isalnum(ch) || ch == '-' || ch == '.') q[k++] = (char)ch;
+        else k += snprintf(q + k, sizeof(q) - k, "%%%02X", ch);
+    }
+    char url[240];
+    snprintf(url, sizeof(url), "http://geocoding-api.open-meteo.com/v1/search?name=%s&count=10&format=json", q);
+    EXT_RAM_BSS_ATTR static char body[12288];
+    if (http_get(url, body, sizeof(body)) <= 0) return false;
+    const char* r = strstr(body, "\"results\":[");
+    int best = -1, best_score = -1, i = 0;
+    double blat = 0, blon = 0;
+    char bname[48] = {0}, bwhere[48] = {0};
+    for (const char* o = r ? strchr(r, '{') : NULL; o; o = strstr(o + 1, "},{"), i++) {  // (each place)
+        const char* end = strstr(o + 1, "},{");
+        double lat, lon;
+        if (!json_num(o, "latitude", &lat) || !json_num(o, "longitude", &lon)) break;
+        char nm[48], cc[8], cn[48], tz[48];
+        json_str(o, end, "name", nm, sizeof(nm));
+        json_str(o, end, "country_code", cc, sizeof(cc));
+        json_str(o, end, "country", cn, sizeof(cn));
+        json_str(o, end, "timezone", tz, sizeof(tz));
+        int score = 10 - i;  // (bigger first)
+        if (country[0] && (!strcasecmp(country, cc) || !strcasecmp(country, cn))) score += 200;
+        if (zone && zone[0] && !strcmp(zone, tz)) score += 100;
+        if (score > best_score) {
+            best_score = score, best = i, blat = lat, blon = lon;
+            strlcpy(bname, nm, sizeof(bname));
+            strlcpy(bwhere, cn, sizeof(bwhere));
+        }
+        if (!end) break;
+    }
+    if (best < 0) {
+        ESP_LOGW(TAG, "couldn't find the town \"%s\"", town);
+        return false;
+    }
+    store_set_place((float)blat, (float)blon, bname[0] ? bname : name);
+    ESP_LOGI(TAG, "the weather's for %s, %s (%.2f, %.2f)", bname, bwhere, blat, blon);
+    return true;
+}
+
+// Join the strongest network it knows that's in range (it looks first)
 static bool join_known(void) {
     store_wifi_t known[STORE_WIFI_MAX];
     const int n = store_get_wifis(known);
@@ -156,14 +307,16 @@ static bool join_known(void) {
                     if (!strcmp((const char*)recs[i].ssid, known[k].ssid) && (!seen[k] || recs[i].rssi > rssi[k]))
                         seen[k] = true, rssi[k] = recs[i].rssi;
     }
-    bool tried[STORE_WIFI_MAX] = {false};
-    for (int round = 0; round < 2; round++)  // round 0: the ones it saw; round 1: any
+    for (int round = 0; round < 2; round++)  // (the ones it can see, strongest first; then any, in case)
         for (int tries = 0; tries < n; tries++) {
             int best = -1;
             for (int k = 0; k < n; k++)
-                if (!tried[k] && (round == 1 || seen[k]) && (best < 0 || rssi[k] > rssi[best])) best = k;
+                if ((round == 1 || seen[k]) && (best < 0 || rssi[k] > rssi[best])) best = k;
             if (best < 0) break;
-            tried[best] = true;
+            const bool was = seen[best];
+            seen[best] = false;
+            rssi[best] = -1000;
+            if (round == 1 && was) continue;  // (tried it)
             if (join(known[best].ssid, known[best].pass)) {
                 ESP_LOGI(TAG, "on \"%s\"", known[best].ssid);
                 return true;
@@ -174,12 +327,14 @@ static bool join_known(void) {
     return false;
 }
 
-// One sync: Wi-Fi on, join a known network, fetch the time, Wi-Fi off. Returns true if it managed
-// to join one of its networks (even if the time servers then didn't answer).
-static bool session(bool show) {
+// Wi-Fi on, onto a network it knows, the time and/or the weather, Wi-Fi off again
+static bool session(bool time, bool show, bool weather) {  // (true: it found one of its networks)
     if (!wifi_on(WIFI_MODE_STA)) return false;
     const bool joined = join_known();
-    if (joined) fetch_time(NULL, show);
+    if (joined) {
+        if (time) fetch_time(NULL, show);
+        if (weather) fetch_weather();
+    }
     wifi_off();
     return joined;
 }
@@ -215,13 +370,14 @@ static const char kPageTop[] =
     "border-radius:12px;border:0;background:#1a1a24;color:#eee;margin:6px 0 14px}"
     "button{width:100%;font-size:18px;padding:15px;border:0;border-radius:12px;background:#9cf2d2;color:#06261d;font-weight:600}"
     "small{color:#778}h2{font-size:17px;margin:22px 0 6px}</style></head><body><h1>Hex's Wi-Fi</h1>"
-    "<p>He only uses it to set his clock.</p><form method=post action=/save onsubmit='tz.value=posixTZ()'>"
+    "<p>He only uses it for the time and the weather.</p><form method=post action=/save onsubmit='tz.value=posixTZ();zone.value=Intl.DateTimeFormat().resolvedOptions().timeZone||\"\"'>"
+    "<h2>Your town</h2><input type=text name=town placeholder='e.g. Boston, or Boston, UK' value=\"%TOWN%\">"
     "<h2>Network</h2>";
 
 static const char kPageEnd[] =
     "<label class=n><span><input type=radio name=pick value='' id=other>Another network</span></label>"
     "<input type=text name=ssid placeholder='Network name' onfocus='other.checked=true'>"
-    "<input type=password name=pass placeholder='Password (blank for one he knows)'><input type=hidden name=tz id=tz>"
+    "<input type=password name=pass placeholder='Password (blank for one he knows)'><input type=hidden name=tz id=tz><input type=hidden name=zone id=zone>"
     "<button>Save</button><p><small>Your phone's time zone goes too. He remembers up to 5 networks.</small></p></form><script>"
     // The phone's time zone as a POSIX TZ rule (what the board's C library understands). Browsers
     // only give a UTC offset per date, so it steps through the year in 15-minute steps to find when
@@ -241,7 +397,16 @@ static const char kPageEnd[] =
 
 static esp_err_t page(httpd_req_t* req) {
     httpd_resp_set_type(req, "text/html");
-    httpd_resp_send_chunk(req, kPageTop, HTTPD_RESP_USE_STRLEN);
+    {  // (the town he knows already, filled in)
+        char town[48] = {0}, esc[160];
+        float lat, lon;
+        store_get_place(&lat, &lon, town, sizeof(town));
+        html_escape(town, esc, sizeof(esc));
+        const char* at = strstr(kPageTop, "%TOWN%");
+        httpd_resp_send_chunk(req, kPageTop, at - kPageTop);
+        if (esc[0]) httpd_resp_send_chunk(req, esc, HTTPD_RESP_USE_STRLEN);  // (an empty chunk would end the page)
+        httpd_resp_send_chunk(req, at + 6, HTTPD_RESP_USE_STRLEN);
+    }
     store_wifi_t known[STORE_WIFI_MAX];
     const int nk = store_get_wifis(known);
     char row[460], name[120];
@@ -319,7 +484,9 @@ static esp_err_t save(httpd_req_t* req) {
     if (pick[0]) strlcpy(s_new_ssid, pick, sizeof(s_new_ssid));
     form_field(body, "pass", s_new_pass, sizeof(s_new_pass));
     form_field(body, "tz", s_new_tz, sizeof(s_new_tz));
-    if (!s_new_pass[0]) {  // left blank: use the saved password, if it's a network he already knows
+    form_field(body, "town", s_new_town, sizeof(s_new_town));
+    form_field(body, "zone", s_new_zone, sizeof(s_new_zone));
+    if (!s_new_pass[0]) {  // (blank: the password of a network he knows already)
         store_wifi_t known[STORE_WIFI_MAX];
         const int nk = store_get_wifis(known);
         for (int k = 0; k < nk; k++)
@@ -331,7 +498,7 @@ static esp_err_t save(httpd_req_t* req) {
     snprintf(msg, sizeof(msg),
              "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
              "<body style='font-family:system-ui;background:#0b0b10;color:#eee;padding:24px'><h2>Joining %s</h2>"
-             "<p>Watch Hex: he shows you the time once he's on. You can close this.</p></body>",
+             "<p>Watch Hex: he shows you the time once he's on, and triple-press BOOT for the weather. You can close this.</p></body>",
              name);
     httpd_resp_send(req, msg, HTTPD_RESP_USE_STRLEN);
     if (s_new_ssid[0]) xEventGroupSetBits(s_ev, EV_SAVED);
@@ -457,7 +624,9 @@ static void run_setup(void) {
     bool ok = wifi_on(WIFI_MODE_STA) && join(s_new_ssid, s_new_pass);
     if (ok) {
         store_add_wifi(s_new_ssid, s_new_pass);
-        ok = fetch_time(s_new_tz, true);  // true: he shows you the time when it arrives
+        ok = fetch_time(s_new_tz, true);  // (he shows you the time)
+        if (s_new_town[0]) find_town(s_new_town, s_new_zone);
+        fetch_weather();
     }
     wifi_off();
     s_result = ok ? 1 : -1;
@@ -468,19 +637,26 @@ static void run_setup(void) {
 // ------------------------------------------------------------------ the task
 
 static void wifi_task(void* arg) {
-    vTaskDelay(pdMS_TO_TICKS(4000));  // let the rest of start-up go first
-    int64_t next = esp_timer_get_time();
-    int away = 0;  // tries in a row without one of its networks in range
+    vTaskDelay(pdMS_TO_TICKS(4000));  // (start-up first)
+    int64_t next_time = esp_timer_get_time(), next_wx = next_time;
+    int away = 0;  // tries in a row without one of its networks near (at school: it backs off)
     for (;;) {
-        if (esp_timer_get_time() >= next) {
-            const bool home = session(!wallclock_valid());  // shows you the time if it didn't know it before
+        int64_t now = esp_timer_get_time();
+        float lat, lon;
+        const bool place = store_get_place(&lat, &lon, NULL, 0);
+        const bool time = now >= next_time, wx = place && now >= next_wx;
+        if (time || wx) {
+            const bool home = session(time, !wallclock_valid(), wx);  // (it shows you the time if it didn't know it)
             away = home ? 0 : away + 1;
-            // Found one: again tomorrow. None in range: try again in half an hour, then an hour,
-            // then every two hours (each try turns the radio on and scans, which costs battery).
-            const int64_t retry = (int64_t)RETRY_AWAY_S * (away <= 1 ? 1 : away == 2 ? 2 : 4);
-            next = esp_timer_get_time() + (home ? (int64_t)SYNC_EVERY_S : retry) * 1000000;
+            now = esp_timer_get_time();
+            if (time) next_time = now + (int64_t)SYNC_EVERY_S * 1000000;
+            // (none of its networks about: half an hour, then an hour, then every two: each try is the radio
+            // on and a scan, for nothing)
+            const int64_t every = (int64_t)WEATHER_EVERY_S * (away <= 1 ? 1 : away == 2 ? 2 : 4);
+            if (wx || !place) next_wx = now + every * 1000000;
+            if (!home && time) next_time = now + every * 1000000;  // (the time: tried again when the weather is)
         }
-        // Sleep until the next sync, or until setup is asked for (waking at least hourly).
+        const int64_t next = place && next_wx < next_time ? next_wx : next_time;
         const int64_t wait_ms = (next - esp_timer_get_time()) / 1000;
         const EventBits_t b = xEventGroupWaitBits(s_ev, EV_SETUP, pdTRUE, pdFALSE,
                                                   pdMS_TO_TICKS(wait_ms > 0 ? (wait_ms < 3600000 ? wait_ms : 3600000) : 1));
@@ -509,6 +685,13 @@ void wifi_setup_cancel(void) {
 
 wifi_setup_t wifi_setup_state(void) { return s_state; }
 const char* wifi_setup_qr(void) { return s_qr; }
+
+bool wifi_weather_take(int* kind, float* temp_c, int* is_day) {
+    if (!s_wx_new) return false;
+    s_wx_new = false;
+    *kind = s_wx_kind, *temp_c = s_wx_temp, *is_day = s_wx_day;
+    return true;
+}
 
 int wifi_setup_result(void) {
     const int r = s_result;

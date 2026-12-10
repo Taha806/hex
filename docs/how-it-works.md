@@ -115,6 +115,15 @@ constexpr SeqKey kWake[] = {
 `-1` for the pose means "keep the one you're in". Every sequence ends with `ACT_END`. Reading a
 few of these is the fastest way to get a feel for how he's animated.
 
+**Start-ups** are sequences too, with drawing of their own for the moments before there are eyes.
+The very first boot (`kBoot`, `pet_play_boot`) is a speck of light that swells into a ball and
+divides into his eyes like a cell; the ball and the split are the eyes themselves, reshaped
+(`revealStep`). Every later power-on (`kPowerOn`, `pet_play_poweron`) is the little Saturn: a speck
+breathes and pops, swells into a tiny planet with a ring swinging round it, and the ring snaps, its
+two ends landing as his eyes. The speck, the pop and the Saturn are flat shapes drawn with the other
+overlays (`buildPowerOn`); once the ring's ends have gathered, they're the eyes (`powerOnHalves`).
+Waking from a nap is the gentler tired wake-up (`pet_play_wakeup`).
+
 ### What he decides to do
 
 When nothing's happening, `behave` keeps him busy:
@@ -153,7 +162,7 @@ puts it in flash.
 
 `buildScene` works out each eye's outline as a polygon in "face space", then places it on an
 imaginary ball that turns with his head, so eyes slide towards the edge and squash as he looks
-aside, and the far eye shrinks a little. That's the whole 3D effect. Pupils, lids and the shine
+aside, and the far eye shrinks a little. That's the whole 3D effect. Pupils and lids
 are separate polygons clipped to the eye.
 
 `render` fills those polygons with exact-area anti-aliasing (`pet_raster.cpp` works out how much
@@ -171,8 +180,8 @@ range and a default. `pet_param_set` / `pet_param_get` read and write them by in
 `pet_param_find("eye.color")` looks one up by key. That's what the serial console's `get` and
 `set` use.
 
-A **look** is the subset of those that make up his appearance (the Layout, Shape, Color, Pupil
-and Shine groups). `pet_presets.cpp` has the hand-made looks and the **roll**: when he gets new
+A **look** is the subset of those that make up his appearance (the Layout, Shape, Color and Pupil
+groups). `pet_presets.cpp` has the hand-made looks and the **roll**: when he gets new
 eyes it picks a shape family and a colour palette, each with a rarity, so common looks turn up
 often and some are genuinely rare. The generated palettes in `pet_palettes.inc` come from
 `scripts/gen_palettes.py`.
@@ -190,7 +199,8 @@ often and some are genuinely rare. The generated palettes in `pet_palettes.inc` 
 | `power.c/h` | frame rate, brightness, when to nap, the "left alone" timeouts |
 | `charge.c/h` | battery logging and gentle overnight charging |
 | `wallclock.c/h` | the RTC and time zone, the timer, and reading lines from the USB serial port |
-| `console.c/h` | the serial commands (`get`, `set`, `state`, ...) |
-| `wifi_time.c/h` | Wi-Fi setup with the QR code, and the daily time sync |
+| `link.c/h` | the serial commands (`get`, `set`, `state`, ...) |
+| `radio.c/h` | Bluetooth, so a board and a Mac's Hex can find each other as friends |
+| `wifi_time.c/h` | Wi-Fi setup with the QR code, the daily time sync, and the weather |
 | `store.c/h` | everything saved to flash (NVS) |
-| `look.c/h`, `pet_look.h` | his eyes at first boot, rolling new ones, factory reset |
+| `look.c/h`, `pet_look.h` | his eyes at power-on (the reveal at first boot, the little Saturn after), rolling new ones, factory reset |

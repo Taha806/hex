@@ -5,4 +5,4 @@ dependencies:
   waveshare/qmi8658: "^2.0.2"                 # 6-axis IMU
   espressif/esp_codec_dev: "~1.5"              # ES7210 microphone ADC
   espressif/qrcode: "^0.1.0"                    # the Wi-Fi setup's QR code
-  espressif/esp-sr: "^2.1.0"                   # offline speech commands (MultiNet) for voice.c; its model goes in the "model" partition
+  espressif/esp-sr: "^2.1.0"                   # offline speech commands (MultiNet), for voice on the board

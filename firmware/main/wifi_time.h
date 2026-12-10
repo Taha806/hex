@@ -26,3 +26,5 @@ const char* wifi_setup_qr(void);     // the QR code's text: his network's name a
 // How the last setup went, reported once: 1 joined (and the time is set), -1 couldn't join,
 // 0 nothing new since you last asked
 int wifi_setup_result(void);
+// The weather, when a new reading's come in (pet_weather_t, °C, day or night): for pet_set_weather
+bool wifi_weather_take(int* kind, float* temp_c, int* is_day);

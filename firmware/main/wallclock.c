@@ -15,30 +15,38 @@
 #include "driver/usb_serial_jtag.h"
 #include "driver/usb_serial_jtag_vfs.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
-#include "console.h"
+#include "link.h"
 #include "store.h"
 #include "wifi_time.h"
 
 static const char* TAG = "clock";
 
 typedef struct {
-    bool is_console; // a console command (console.h) in `con`; otherwise one of the below
-    double unix;     // > 0: set the clock to this...
-    char tz[64];     // ...and this time zone ("" = keep the one it has)
-    int h24;         // ...and this clock format (-1 = keep)
-    float timer_s;   // unix == 0: start a timer this long (0 = stop it)
-    bool quiet;      // when setting the clock, don't show the time afterwards
-    bool boot;       // replay the first boot (with the eyes he has now)
-    console_cmd_t con;
+    bool is_link;    // a Studio command (link.h), or:
+    double unix;     // > 0: set the clock...
+    char tz[64];     // "" = keep
+    int h24;         // -1 = keep
+    float timer_s;   // ...or else start a timer (0 = stop it)
+    bool quiet;      // (setting the clock: don't show it)
+    bool boot;       // or: play the first boot again (on its eyes as they are)
+    char say[64];    // or: words, as if he'd heard them ("say set an alarm")
+    link_cmd_t link;
 } clock_cmd_t;
 
 static bool s_valid, s_show;
+static volatile bool s_hold;      // (internet time on its way: the RTC is about to be stale)
+static int64_t s_checked_us = -1;  // when the clock was last checked against the RTC
 static int s_offset_min;
 static int64_t s_offset_minute = -1;  // the minute the UTC offset was worked out for
 static double s_saved_timer = -1.0;
+static pet_alarm_t s_saved_alarms[PET_ALARMS_MAX];
+static int s_saved_nalarms = -1;
+static pet_alarm_t s_pending_alarms[PET_ALARMS_MAX];  // (saved alarms it couldn't take yet: it didn't know the time)
+static int s_pending_n = 0;
 static QueueHandle_t s_cmds;
 
 // Days since 1970-01-01 of a calendar date (proleptic Gregorian, Howard Hinnant's algorithm).
@@ -102,7 +110,7 @@ void wallclock_init(i2c_master_bus_handle_t bus) {
         s_valid = true;
         log_time("clock (no RTC chip: it's lost at power-off)");
     } else {
-        ESP_LOGW(TAG, "%s: it doesn't know the time. Set it up on Wi-Fi (BOOT + touch), or run scripts/sync_clock.py over USB",
+        ESP_LOGW(TAG, "%s: it doesn't know the time. Plug it into the Mac and run scripts/sync_clock.sh",
                  rtc ? "the RTC was never set or lost power" : "no RTC chip found");
     }
 }
@@ -111,9 +119,9 @@ void wallclock_init(i2c_master_bus_handle_t bus) {
 
 static void parse_line(char* s) {
     while (*s == ' ') s++;
-    {  // the console's commands (console.h) first
-        clock_cmd_t c = {.is_console = true, .h24 = -1};
-        if (console_parse(s, &c.con)) {
+    {  // the Studio's commands (link.h)
+        clock_cmd_t c = {.is_link = true, .h24 = -1};
+        if (link_parse(s, &c.link)) {
             if (xQueueSend(s_cmds, &c, pdMS_TO_TICKS(50)) != pdTRUE) ESP_LOGW(TAG, "too many commands at once");
             return;
         }
@@ -123,7 +131,13 @@ static void parse_line(char* s) {
         xQueueSend(s_cmds, &c, 0);
         return;
     }
-    if (!strcmp(s, "wifi setup")) {  // same as BOOT + touch
+    if (!strncmp(s, "say ", 4)) {  // for trying voice commands without the mic
+        clock_cmd_t c = {.h24 = -1};
+        strncpy(c.say, s + 4, sizeof(c.say) - 1);
+        xQueueSend(s_cmds, &c, 0);
+        return;
+    }
+    if (!strcmp(s, "wifi setup")) {  // (as BOOT + touch does)
         wifi_setup_begin();
         return;
     }
@@ -139,7 +153,7 @@ static void parse_line(char* s) {
         return;
     }
     if (strncmp(s, "time ", 5) != 0) {
-        if (*s) ESP_LOGI(TAG, "commands: time <unix seconds> <POSIX TZ> [12|24] | timer <minutes> | help | get | set <key> <value> | state | roll | battery | mute 0|1 | wifi setup | boot");
+        if (*s) ESP_LOGI(TAG, "commands: time <unix seconds> <POSIX TZ> [12|24] | timer <minutes> | say <words> | hello | get | set <key> <value> | state | roll | mute 0|1 | wifi setup | boot");
         return;
     }
     clock_cmd_t c = {.h24 = -1};
@@ -185,6 +199,8 @@ static void set_clock(pet_t* pet, const clock_cmd_t* c) {
     const struct timeval tv = {.tv_sec = (time_t)c->unix, .tv_usec = (suseconds_t)((c->unix - floor(c->unix)) * 1e6)};
     settimeofday(&tv, NULL);
     s_valid = true;
+    s_hold = false;  // (the RTC gets it next)
+    s_checked_us = esp_timer_get_time();
     struct tm utc;
     gmtime_r(&tv.tv_sec, &utc);
     const bool kept = board_rtc_write(&utc);
@@ -219,12 +235,13 @@ static void feed_time(pet_t* pet) {
 }
 
 void wallclock_update(pet_t* pet) {
-    static clock_cmd_t cmd;  // static to keep it off the pet task's stack
-    // Up to a whole queue's worth per frame, so a script sending a burst of `set` lines is
-    // applied in one go rather than one per frame.
-    for (int k = 0; k < 24 && s_cmds && xQueueReceive(s_cmds, &cmd, 0) == pdTRUE; k++) {
-        if (cmd.is_console) {
-            console_handle(pet, &cmd.con);
+    static clock_cmd_t cmd;  // (not on the stack)
+    for (int k = 0; k < 24 && s_cmds && xQueueReceive(s_cmds, &cmd, 0) == pdTRUE; k++) {  // (a slider's burst, all at once)
+        if (cmd.is_link) {
+            link_handle(pet, &cmd.link);
+        } else if (cmd.say[0]) {
+            const pet_command_t k = pet_heard(pet, cmd.say);
+            ESP_LOGI(TAG, "say \"%s\": command %d", cmd.say, (int)k);
         } else if (cmd.boot) {
             pet_play_boot(pet, 1.f);
         } else if (cmd.unix > 0.0) {
@@ -237,7 +254,8 @@ void wallclock_update(pet_t* pet) {
             ESP_LOGI(TAG, "timer stopped");
         }
     }
-    console_update(pet);
+    link_update(pet);
+    wallclock_check(300);  // (every 5 minutes, awake: the clock against the RTC)
     feed_time(pet);
     // A running timer is kept in flash, so it survives a power-off. It's only written when the end
     // time changes (a timer started or stopped), not every frame.
@@ -246,14 +264,46 @@ void wallclock_update(pet_t* pet) {
         store_set_timer(end);
         s_saved_timer = end;
     }
+    if (s_pending_n > 0) {  // the alarm clock's list, handed back once it knows the time
+        if (pet_alarms_restore(pet, s_pending_alarms, s_pending_n)) s_pending_n = 0;
+        else return;
+    }
+    pet_alarm_t now[PET_ALARMS_MAX];
+    const int n = pet_alarms_get(pet, now, PET_ALARMS_MAX);
+    if (n != s_saved_nalarms || memcmp(now, s_saved_alarms, sizeof(pet_alarm_t) * (size_t)n)) {
+        store_set_alarms(now, n);
+        memcpy(s_saved_alarms, now, sizeof(pet_alarm_t) * (size_t)n);
+        s_saved_nalarms = n;
+    }
 }
 
 bool wallclock_valid(void) { return s_valid; }
 
+void wallclock_hold(bool on) { s_hold = on; }
+
+void wallclock_check(int every_s) {
+    const int64_t now_us = esp_timer_get_time();
+    if (!s_valid || s_hold || (s_checked_us >= 0 && now_us - s_checked_us < (int64_t)every_s * 1000000)) return;
+    s_checked_us = now_us;
+    struct tm utc;
+    if (!board_rtc_read(&utc) || utc.tm_year < 124) return;  // (no RTC chip, or it's never been set)
+    const int64_t rtc = tm_as_utc(&utc);  // (whole seconds: the true time is in [rtc, rtc + 1))
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    const double sys = (double)tv.tv_sec + tv.tv_usec * 1e-6;
+    double fix;
+    if (sys < (double)rtc) fix = (double)rtc + 0.02;         // behind: just into that second
+    else if (sys >= (double)rtc + 1.0) fix = (double)rtc + 0.98;  // ahead: just before the next
+    else return;                                              // (right, as near as the RTC can tell)
+    const struct timeval t2 = {.tv_sec = (time_t)fix, .tv_usec = (suseconds_t)((fix - floor(fix)) * 1e6)};
+    settimeofday(&t2, NULL);
+    if (fabs(fix - sys) >= 1.0) ESP_LOGI(TAG, "clock drifted %+.1f s: put right from the RTC", sys - fix);
+}
+
 void wallclock_set(double unix, const char* tz, bool show) {
     clock_cmd_t c = {.h24 = -1, .unix = unix, .quiet = !show};
     if (tz && tz[0] && strlen(tz) < sizeof(c.tz) && valid_tz(tz, strlen(tz))) strcpy(c.tz, tz);
-    if (s_cmds) xQueueSend(s_cmds, &c, 0);  // the pet task applies it
+    if (!s_cmds || xQueueSend(s_cmds, &c, 0) != pdTRUE) s_hold = false;  // the pet task applies it (or: it can't)
 }
 
 void wallclock_start(pet_t* pet) {
@@ -261,6 +311,11 @@ void wallclock_start(pet_t* pet) {
     const double saved = store_get_timer();
     if (saved > 0.0) pet_timer_restore(pet, saved);  // ...then a timer it was running, if it hasn't run out
     s_saved_timer = saved;
+    s_saved_nalarms = store_get_alarms(s_saved_alarms, PET_ALARMS_MAX);  // ...and the alarm clock's list
+    if (s_saved_nalarms > 0 && !pet_alarms_restore(pet, s_saved_alarms, s_saved_nalarms)) {
+        memcpy(s_pending_alarms, s_saved_alarms, sizeof(s_saved_alarms));
+        s_pending_n = s_saved_nalarms;
+    }
 
     s_cmds = xQueueCreate(24, sizeof(clock_cmd_t));
     usb_serial_jtag_driver_config_t cfg = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();

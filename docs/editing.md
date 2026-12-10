@@ -10,8 +10,8 @@ MODE=...` renders a clip with the real engine, so you can see a change in second
 
 ## Settings you can change live
 
-Every tunable number is a row in `core/src/pet_params.h`, grouped: Layout, Shape, Color, Pupil and
-Shine (his look), 3D, Motion, Personality, Senses, Sound and Clock. Each row has a key, a range
+Every tunable number is a row in `core/src/pet_params.h`, grouped: Layout, Shape, Color and Pupil
+(his look), 3D, Motion, Personality, Senses, Sound and Clock. Each row has a key, a range
 and a default.
 
 You can change any of them on a running board without rebuilding. Plug it in, open a serial
@@ -19,7 +19,7 @@ monitor and type:
 
 ```
 get                         lists every key with its current value
-set motion.eye 1.4          quicker eyes
+set motion.eye 20           quicker eyes
 set pers.idle 0.3           fewer idle animations
 set sense.loud 18           needs a louder room to get bothered
 set eye.color 16744448      orange eyes (colours are 0xRRGGBB written as a decimal number)
@@ -117,8 +117,8 @@ same eyes bigger or smaller.
 
 A lot of the feel is in a few numbers:
 
-- **Blinks**: `blinkValue()` in `pet.cpp` (0.2 s to close, 0.52 s to open with a slight
-  overshoot). How often he blinks is the `pers.blink` setting, and each expression can blink more
+- **Blinks**: `blinkValue()` in `pet.cpp` (0.16 s to close, 0.36 s to open, easing in and out as
+  the lids come up). How often he blinks is the `pers.blink` setting, and each expression can blink more
   or less often, or more slowly (`blinkStyle` in `ExprTable`).
 - **Button**: in the engine's button code (search `PET_BUTTON_TRIPLE`), 0.32 s is how long it
   waits for another press before deciding it was a single click; a hold counts from about 0.9 s, and the

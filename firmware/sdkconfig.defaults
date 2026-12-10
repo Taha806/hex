@@ -1,26 +1,24 @@
 CONFIG_IDF_TARGET="esp32s3"
 
-# The board: 16 MB QIO flash, 8 MB octal PSRAM
+# Board: 16 MB QIO flash, 8 MB octal PSRAM
 CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
 CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
-# The app, plus a partition for the speech model (see partitions.csv)
+# the app, and a partition for the speech model (partitions.csv)
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
-# Voice commands on the board: ESP-SR's English command model (MultiNet7, quantised)
+# voice commands on the board: ESP-SR's English command model (MultiNet7)
 CONFIG_SR_MN_EN_MULTINET7_QUANT=y
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_SPEED_80M=y
 CONFIG_SPIRAM_USE_MALLOC=y
-# Allocations of 24 KB and up go to PSRAM, which is mainly the pet itself (~32 KB, and it's
-# cached). Everything smaller stays in fast internal RAM: the buffers of the two render
-# scratches (each under 24 KB; check the "scratch" figure in the log) and the DMA bands
-# (which ask for internal RAM explicitly). If a scratch grows past 24 KB it lands in PSRAM
-# and drawing slows down, so raise this threshold (staying below the pet's size) instead.
+# Allocations of 24 KB and up go to PSRAM: the pet itself (~32 KB, cached). Everything
+# smaller stays in fast internal RAM: the two render scratches' buffers (each under
+# 24 KB; check the "scratch" figure in the log) and the DMA bands (explicitly internal).
 CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=24576
 CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=32768
 
-# Speed: full clock, optimised for speed, the biggest caches. FREERTOS_HZ=1000 gives 1 ms ticks.
+# Speed
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
 CONFIG_COMPILER_OPTIMIZATION_PERF=y
 CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y
@@ -28,17 +26,15 @@ CONFIG_ESP32S3_DATA_CACHE_64KB=y
 CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y
 CONFIG_FREERTOS_HZ=1000
 
-# Logs over the USB-C port (native USB Serial/JTAG), so `idf.py monitor` just works. The serial
-# console (console.h) reads the same port.
+# Logs over the USB-C port (native USB Serial/JTAG) so `idf.py monitor` just works
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
 
 # Power: the chip drops to 80 MHz between frames (main.c), and naps in light sleep (power.h)
 CONFIG_PM_ENABLE=y
 
-# Wi-Fi (wifi_time.h) is only on for a few seconds a day to set the clock, so it's kept out
-# of the way of the drawing: its buffers in PSRAM, its code in flash rather than IRAM, and
-# fewer buffers than usual (it only fetches the time, so speed doesn't matter).
+# Wi-Fi (wifi_time.h): only on for a few seconds at a time, so out of the way of the drawing:
+# its buffers in PSRAM, its code in flash (not IRAM), fewer buffers (it only fetches the time)
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=4
 CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=16
@@ -49,8 +45,20 @@ CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=16
 CONFIG_ESP_WIFI_STATIC_TX_BUFFER_NUM=6
 CONFIG_ESP_WIFI_CACHE_TX_BUFFER_NUM=16
 CONFIG_ESP_WIFI_MGMT_SBUF_NUM=12
-# Big tables that aren't used every frame are marked EXT_RAM_BSS_ATTR and live in PSRAM
+# (big tables that aren't hot, marked EXT_RAM_BSS_ATTR, live in PSRAM)
 CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
 
-# Kept off: nothing uses it, and it would take memory the display needs
-# CONFIG_BT_ENABLED is not set
+# Bluetooth (radio.h): BLE only, the NimBLE host, a peripheral that a Mac with Hex open connects
+# to (no central or scanning, no pairing: only the engine's friend messages go over). Its host's
+# memory goes to PSRAM; it's off while it naps and while Wi-Fi's on.
+CONFIG_BT_ENABLED=y
+CONFIG_BT_NIMBLE_ENABLED=y
+CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y
+# CONFIG_BT_NIMBLE_ROLE_CENTRAL is not set
+# CONFIG_BT_NIMBLE_ROLE_OBSERVER is not set
+# CONFIG_BT_NIMBLE_SECURITY_ENABLE is not set
+# CONFIG_BT_NIMBLE_50_FEATURE_SUPPORT is not set
+CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1
+# (the controller: advertising, and one connection; less of its memory, which has to be internal)
+CONFIG_BT_CTRL_BLE_MAX_ACT=2
+CONFIG_BT_NIMBLE_LOG_LEVEL_WARNING=y

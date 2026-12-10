@@ -1,7 +1,8 @@
 // Its eyes and its memories at power-on. The first boot of its life rolls a new personality and
 // plays the eye reveal, which picks its eyes: at random, unless pet_look.h sets PET_LOOK_CUSTOM to
-// 1, in which case it wears the look written there. Every later boot it wakes up wearing the eyes
-// it saved, and remembering you. A factory reset makes the next start a first boot again.
+// 1, in which case it wears the look written there. Every later boot it powers on wearing the eyes
+// it saved (the little Saturn, pet_play_poweron), and remembering you. A factory reset makes the
+// next start a first boot again.
 #pragma once
 
 #include "pet.h"

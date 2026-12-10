@@ -1,34 +1,17 @@
-// The engine's main test program, run on this computer. It plays the pet through a
-// long list of scripted situations (pokes, shakes, throws, noises, the button, the
-// clock and timer, the battery, sleep, idle life) and checks he reacts as he should.
-// It also checks what the board relies on: drawing in horizontal bands (how a
-// microcontroller with little RAM does it) and two cores drawing alternate bands must
-// both match a full-frame render exactly, in the panel's RGB565; and it prints what a
-// frame costs. At the end it runs the checks in listen_check.cpp, memory_check.cpp,
-// voice_check.cpp and device_check.cpp, then prints OK, or FAIL if anything failed.
-//
-// From the repo root:
-//
-//   mkdir -p build && clang++ -std=c++17 -O2 -fno-exceptions -fno-rtti -Icore/include -Icore/src \
-//       core/src/*.cpp tools/core_check.cpp tools/memory_check.cpp tools/voice_check.cpp \
-//       tools/device_check.cpp tools/listen_check.cpp -o build/core_check && build/core_check
-//
-// -fno-exceptions -fno-rtti match the firmware build, so code that wouldn't build for
-// the ESP32-S3 fails here too. power_check.cpp is separate (see its top).
-//
-// Each check prints one line: its name, "ok" or "FAIL", and in brackets the numbers it
-// measured, so you can see how close it came. To add one, copy a block below: make a
-// pet, feed it inputs frame by frame at 60 fps, read pet_get_state() (or
-// pet_debug_eye_bounds() for shapes), print the line and add to `failures`. A plain
-// "feed this, expect that expression" case can go in the `cases` table instead. A new
-// area gets its own file with an `int fooChecks()` returning its failure count: declare
-// it below, call it at the end of main(), and add the file to the build line.
+#include <algorithm>
+// Portability checks for the device build:
+//  1. rendering in horizontal bands (how a microcontroller with little RAM
+//     will do it) must match a full-frame render exactly;
+//  2. RGB565 output is produced for the panel;
+//  3. per-frame cost, to budget for the ESP32-S3.
+// Build with embedded-style flags: -fno-exceptions -fno-rtti
 
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -98,6 +81,62 @@ int main() {
         std::printf("%-30s %s (band mismatch %d px; awake after: %s)\n", "boot + battery bar in bands", ok ? "ok" : "FAIL",
                     worst, st.asleep ? "no" : "yes");
         failures += !ok;
+        pet_destroy(q);
+    }
+
+    {  // every later power-on (the little Saturn): the speck, the pop, the Saturn and the snap must
+       // match a full-frame render when drawn in bands. The screen stays dark but for them until the
+       // eyes land (the speck small, the Saturn near the middle), and then it's awake.
+        pet_t* q = pet_create(W, H, 6);
+        pet_look_at(q, 0.5f, 0.3f, 1);  // looking off to one side as it's switched on
+        pet_play_poweron(q);
+        int worst = 0, speckPx = -1, saturnPx = -1, saturnFar = -1, eyesPx = -1;
+        const float at[] = {0.1f, 0.7f, 1.1f, 1.5f, 1.9f, 2.3f, 2.5f, 2.8f, 4.2f};
+        float now = 0.f;
+        for (float when : at) {
+            while (now < when) {
+                pet_update(q, 1.f / 60.f);
+                now += 1.f / 60.f;
+            }
+            std::vector<uint16_t> full(W * H), banded(W * H);
+            pet_render(q, full.data(), W * 2, 0, 0, W, H, PET_FMT_RGB565_SWAPPED, 1);
+            for (int y = 0; y < H; y += BAND) {
+                const int h = y + BAND > H ? H - y : BAND;
+                pet_render(q, banded.data() + y * W, W * 2, 0, y, W, h, PET_FMT_RGB565_SWAPPED, 1);
+            }
+            int diff = 0, lit = 0, far = 0;
+            for (int i = 0; i < W * H; i++) {
+                diff += full[i] != banded[i];
+                const uint16_t c = (uint16_t)(full[i] >> 8 | full[i] << 8);  // swapped back
+                if (((c >> 5) & 63) > 24) {  // counted as lit if its green is above about 40%
+                    lit++;
+                    const int dx = i % W - W / 2, dy = i / W - H / 2;
+                    far += dx * dx + dy * dy > 120 * 120;
+                }
+            }
+            worst = diff > worst ? diff : worst;
+            if (when == 0.7f) speckPx = lit;
+            if (when == 1.9f) saturnPx = lit, saturnFar = far;
+            if (when == 4.2f) eyesPx = lit;
+        }
+        pet_state_t st;
+        pet_get_state(q, &st);
+        const bool ok = worst == 0 && speckPx > 0 && speckPx < 200 && saturnPx > 2000 && saturnFar == 0 && eyesPx > 3 * saturnPx &&
+                        !st.asleep && st.expression != PET_EXPR_ASLEEP;
+        std::printf("%-30s %s (band mismatch %d px; lit: speck %d, Saturn %d (%d far out), eyes %d; %s)\n",
+                    "power on -> Saturn -> eyes", ok ? "ok" : "FAIL", worst, speckPx, saturnPx, saturnFar, eyesPx,
+                    st.asleep ? "asleep" : "awake");
+        failures += !ok;
+        pet_destroy(q);
+        // the ASCII face has no Saturn: it does the tired wake-up instead
+        q = pet_create(W, H, 6);
+        pet_param_set(q, pet_param_find("look.style"), 1.f);
+        pet_play_poweron(q);
+        pet_update(q, 1.f / 60.f);
+        pet_get_state(q, &st);
+        const bool ok2 = st.expression == PET_EXPR_SLEEPY || st.expression == PET_EXPR_ASLEEP;
+        std::printf("%-30s %s (started %s)\n", "power on, ASCII -> wakes up", ok2 ? "ok" : "FAIL", pet_expr_name(st.expression));
+        failures += !ok2;
         pet_destroy(q);
     }
 
@@ -215,9 +254,9 @@ int main() {
          [](const pet_state_t& s) { return s.expression == PET_EXPR_JOY; }},
         {"held at 45 deg -> looks ahead", 8.f, [](pet_t* q, float) { pet_feed_motion(q, 0, 0.707f, 0.707f, 0, 0, 0); },
          [](const pet_state_t& s) { return std::fabs(s.head_pitch) < 0.2f && std::fabs(s.head_yaw) < 0.35f; }},
-        {"tipped -> head turns (3D)", 4.8f, [](pet_t* q, float t) {
+        {"tipped -> head turns downhill", 4.8f, [](pet_t* q, float t) {  // (right side dips: he goes right)
              pet_feed_motion(q, t < 4.f ? 0.f : -0.4f, 0, t < 4.f ? 1.f : 0.92f, 0, 0, 0); },
-         [](const pet_state_t& s) { return s.head_yaw < -0.25f; }},
+         [](const pet_state_t& s) { return s.head_yaw > 0.25f; }},
         {"tipped -> gets used to it", 16.f, [](pet_t* q, float t) {
              pet_feed_motion(q, t < 4.f ? 0.f : -0.4f, 0, t < 4.f ? 1.f : 0.92f, 0, 0, 0); },
          [](const pet_state_t& s) { return std::fabs(s.head_yaw) < 0.35f; }},
@@ -307,17 +346,18 @@ int main() {
         pet_get_state(q, &st);
         const float joy1 = st.joy;
         float b[4], u[4], hFresh, hTired;
-        for (int i = 0; i < 300; i++) pet_update(q, 1.f / 60.f);  // let the after-petting smile and blink finish
-        // The open eye's height: the tallest it gets over a second, so a blink (which squashes
-        // the eye) doesn't count.
-        auto openHeight = [&] {
-            float h = 0.f;
-            for (int i = 0; i < 60; i++) {
+        for (int i = 0; i < 300; i++) pet_update(q, 1.f / 60.f);  // (the after-petting smile and blink first)
+        // (the open eye's height: its typical height over two seconds, the middle of them, so a blink
+        // or a squint, which squash the eye, don't count, and nor does a look that turns the head)
+        auto openHeight = [&] {  // (six seconds: he holds his looks longer now, so two could all be one look)
+            float hs[360];
+            for (int i = 0; i < 360; i++) {
                 pet_update(q, 1.f / 60.f);
                 pet_debug_eye_bounds(q, 1, b, u);
-                h = std::fmax(h, b[3] - b[1]);
+                hs[i] = b[3] - b[1];
             }
-            return h;
+            std::sort(hs, hs + 360);
+            return hs[180];
         };
         pet_set_idle_mood(q, 3);  // mood 3 (content) held still, so only the feelings change the face
         pet_param_set(q, pet_param_find("pers.idle"), 0.f);
@@ -1104,6 +1144,45 @@ int main() {
         const bool ok = spells >= 2 && longest < 60 * 45 && stars && bar;
         std::printf("%-30s %s (%d spells in 10 min alone, longest %.0f s; plugged in: star eyes %d, battery bar after %d)\n",
                     "mood spells, plugged in", ok ? "ok" : "FAIL", spells, longest / 60.f, stars, bar);
+        failures += !ok;
+    }
+    // plugged in by day: it stays up and busy however long it's left alone; unplugged it naps, and at
+    // night it still goes to bed. Plugging it in wakes a nap it took by itself in the day.
+    {
+        struct Case { const char* name; bool plugged; double tod; bool plugLate; bool wantAsleep; bool boardDoze = false; };
+        const Case cs[] = {
+            {"day, unplugged", false, 10 * 3600.0, false, true},
+            {"day, plugged in", true, 10 * 3600.0, false, false},
+            {"night, plugged in", true, 1 * 3600.0, false, true},
+            {"day, nap then plugged in", false, 10 * 3600.0, true, false},
+            {"day, board dozed him, plugged in", false, 10 * 3600.0, true, false, true},  // (main.c's battery doze)
+        };
+        bool ok = true;
+        std::string out;
+        for (const Case& c : cs) {
+            pet_t* q = pet_create(W, H, 21);
+            pet_param_set(q, pet_param_find("pers.daysleep"), 30.f);
+            pet_state_t st;
+            int sleepyAtEnd = 0;
+            const double day0 = 1.8e9 - std::fmod(1.8e9, 86400.0);  // (a midnight, UTC)
+            for (float t = 0; t < 180.f; t += 1.f / 60.f) {
+                pet_feed_time(q, day0 + c.tod + t, 0);
+                pet_feed_battery(q, 70.f, c.plugged || (c.plugLate && t > 150.f));
+                if (c.boardDoze && t > 5.f && t < 5.01f) pet_event(q, PET_EVENT_SLEEP, 1.f);
+                pet_update(q, 1.f / 60.f);
+                pet_get_state(q, &st);
+                if (t > 120.f && t < 150.f) sleepyAtEnd += st.expression == PET_EXPR_SLEEPY && !st.asleep;
+            }
+            const bool asleep = st.asleep != 0;
+            const bool pass = asleep == c.wantAsleep && (c.wantAsleep || c.plugLate || sleepyAtEnd < 60);
+            ok = ok && pass;
+            char buf[96];
+            std::snprintf(buf, sizeof buf, "%s%s: %s%s", out.empty() ? "" : ", ", c.name, asleep ? "asleep" : "awake",
+                          pass ? "" : " (!)");
+            out += buf;
+            pet_destroy(q);
+        }
+        std::printf("%-30s %s (%s)\n", "plugged in by day: stays up", ok ? "ok" : "FAIL", out.c_str());
         failures += !ok;
     }
     failures += listenChecks();

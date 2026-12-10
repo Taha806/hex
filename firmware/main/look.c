@@ -20,8 +20,7 @@ static bool is_look_key(const char* key) {
     const int idx = pet_param_find(key);
     if (idx < 0) return false;
     const char* g = pet_param_info(idx)->group;
-    return !strcmp(g, "Layout") || !strcmp(g, "Shape") || !strcmp(g, "Color") || !strcmp(g, "Pupil") ||
-           !strcmp(g, "Shine");
+    return !strcmp(g, "Layout") || !strcmp(g, "Shape") || !strcmp(g, "Color") || !strcmp(g, "Pupil");
 }
 
 // Apply every entry of pet_look.h, look and tuning alike. The clock format saved from the last
@@ -75,7 +74,7 @@ static void first_boot(pet_t* pet) {
                      r.tier, r.one_in);
         }
     } else {
-        ESP_LOGI(TAG, "first boot: wearing the look in pet_look.h");
+        ESP_LOGI(TAG, "first boot: wearing the look exported from the studio");
     }
     store_save_look(pet);
     store_set_custom_hash(flashed_look_hash());
@@ -92,15 +91,15 @@ void look_power_on(pet_t* pet) {
         return;
     }
     const uint32_t flashed = flashed_look_hash();
-    if (flashed && flashed != store_custom_hash()) {  // a changed pet_look.h look replaces the saved eyes
-        ESP_LOGI(TAG, "new look from pet_look.h");
+    if (flashed && flashed != store_custom_hash()) {  // a newly flashed studio look replaces the saved eyes
+        ESP_LOGI(TAG, "new look from the studio");
         store_save_look(pet);
         store_set_custom_hash(flashed);
     } else if (!store_load_look(pet)) {
         store_save_look(pet);
     }
     if (!store_load_memory(pet)) store_save_memory(pet);  // no memories saved yet (older firmware): start them now
-    pet_play_wakeup(pet);
+    pet_play_poweron(pet);  // the speck pops, a little Saturn, and its ring snaps into its eyes
 }
 
 void look_factory_reset(pet_t* pet) {

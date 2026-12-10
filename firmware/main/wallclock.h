@@ -16,7 +16,7 @@
 // he keeps the one he has (from pet_look.h, `set clock.24h`, or the last sync). The other commands
 // read here are `timer <minutes>` (a countdown, `timer 0` stops it; handy for trying the timer and
 // the speaker without voice commands), `boot` (replay the first-boot animation) and `wifi setup`.
-// Every other line goes to the console (console.h).
+// Every other line goes to the console (link.h).
 //
 // A running timer is saved in flash, so it carries on through a power-off.
 #pragma once
@@ -31,3 +31,10 @@ bool wallclock_valid(void);                        // true once it knows the tim
 // Set the clock (UTC seconds) from any task, and the time zone too if one's given (a POSIX rule).
 // It's queued and applied on the pet task. With `show`, he shows you the new time.
 void wallclock_set(double unix, const char* tz, bool show);
+// Keep the clock honest: napping, the chip counts time on a rough internal oscillator (it drifts by
+// a percent or so), so this checks it against the RTC chip's crystal and nudges it back. Runs if
+// `every_s` seconds have gone by since it last did (0: now). Pet task only.
+void wallclock_check(int every_s);
+// The time is being fetched from the internet (true), so the RTC is about to be stale: don't check
+// against it until the new time's been applied (or the fetch failed: false). Any task.
+void wallclock_hold(bool on);

@@ -50,14 +50,39 @@ static inline int ceilPos(float v) {
     return (float)i < v ? i + 1 : i;
 }
 
+// Which cells of a coverage buffer's row have been written to, as a few intervals (first, last).
+// Between them the running sum is flat, so the coverage there is one value all along and doesn't
+// need summing pixel by pixel. Up to kN intervals; once they're all used, the last one grows to
+// take in whatever comes next, which is never wrong, only a little slower.
+struct RowSpans {
+    static constexpr int kN = 4;
+    int n;
+    int lo[kN], hi[kN];
+    inline void add(int a, int b) {
+        for (int k = 0; k < n; k++)
+            if (a <= hi[k] + 1 && b >= lo[k] - 1) {  // overlaps or touches this one: grow it
+                if (a < lo[k]) lo[k] = a;
+                if (b > hi[k]) hi[k] = b;
+                return;
+            }
+        if (n < kN) {
+            lo[n] = a, hi[n] = b, n++;
+            return;
+        }
+        if (a < lo[kN - 1]) lo[kN - 1] = a;
+        if (b > hi[kN - 1]) hi[kN - 1] = b;
+    }
+};
+
 // Accumulates one segment (absolute pixel coordinates) into a buffer whose pixel (0,0) sits at
 // (ox, oy). x must already lie in [ox, ox + w]. For each row it crosses, the segment adds its
 // height in that row (signed by direction) spread over the cells it passes through, by area; the
 // row's running sum later turns that into coverage. Every row's edge position is worked out from
 // the segment's endpoints in absolute coordinates, so drawing a frame in bands gives bit-identical
-// results to drawing it whole.
+// results to drawing it whole. span (optional) is one RowSpans per row, kept up to date with the
+// cells written.
 PET_HOT static void accLine(float* a, int stride, int w, int h, float ox, float oy, float x0, float y0, float x1,
-                    float y1) {
+                    float y1, RowSpans* span) {
     if (y0 == y1) return;
     float dir = 1.f;
     if (y0 > y1) {
@@ -81,6 +106,7 @@ PET_HOT static void accLine(float* a, int stride, int w, int h, float ox, float 
         const float xb = clampf(std::max(xs, xe), 0.f, fw);
         const int xai = floorPos(xa), xbi = ceilPos(xb);  // both already clamped to >= 0
         const float xaf = (float)xai, xbc = (float)xbi;
+        if (span) span[r].add(xai, xbi <= xai + 1 ? xai + 1 : xbi);
         if (xbi <= xai + 1) {  // within one cell: split between it and the next by the mean x
             const float xmf = 0.5f * (xa + xb) - xaf;
             row[xai] += d - d * xmf;
@@ -108,14 +134,15 @@ PET_HOT static void accLine(float* a, int stride, int w, int h, float ox, float 
 
 // Splits a segment at the box's left and right edges. Pieces left of the box act like a vertical
 // edge on its border (they cover every pixel to their right); pieces right of it can't be seen.
-PET_HOT static void accSegment(float* a, int stride, int w, int h, float ox, float oy, V2 p0, V2 p1) {
+PET_HOT static void accSegment(float* a, int stride, int w, int h, float ox, float oy, V2 p0, V2 p1,
+                               RowSpans* span = nullptr) {
     // Nothing in these rows, which is most of an outline when drawing in bands: no work at all.
     if (p0.y == p1.y || std::max(p0.y, p1.y) <= oy || std::min(p0.y, p1.y) >= oy + (float)h) return;
     const float left = ox, right = ox + (float)w;
     if (std::min(p0.x, p1.x) >= right) return;  // all to the right: it would only add past the last column
     const float dx = p1.x - p0.x, dy = p1.y - p0.y;
     if (std::min(p0.x, p1.x) >= left && std::max(p0.x, p1.x) <= right) {  // all inside: no splits
-        accLine(a, stride, w, h, ox, oy, p0.x, p0.y, p1.x, p1.y);
+        accLine(a, stride, w, h, ox, oy, p0.x, p0.y, p1.x, p1.y, span);
         return;
     }
     float ts[4];
@@ -136,7 +163,7 @@ PET_HOT static void accSegment(float* a, int stride, int w, int h, float ox, flo
         const float xm = 0.5f * (xa + xb);
         if (xm <= left) xa = xb = left;
         else if (xm >= right) xa = xb = right;
-        accLine(a, stride, w, h, ox, oy, xa, ya, xb, yb);
+        accLine(a, stride, w, h, ox, oy, xa, ya, xb, yb, span);
     }
 }
 
@@ -170,6 +197,13 @@ PET_HOT bool rasterFill(const Contour* cs, int nc, const Box& clip, Arena& arena
         out = Cov{};
         return false;
     }
+    // Each row's cells written. Bands are only a few rows tall, so this fits on the stack; for anything
+    // taller it's skipped and every row is summed in full.
+    static constexpr int kSpanRows = 16;
+    RowSpans spanBuf[kSpanRows];
+    RowSpans* span = out.h <= kSpanRows ? spanBuf : nullptr;
+    if (span)
+        for (int y = 0; y < out.h; y++) span[y].n = 0;
     const float top = (float)b.y0, bottom = (float)b.y1;
     for (int c = 0; c < nc; c++) {
         const int n = cs[c].n;
@@ -179,27 +213,64 @@ PET_HOT bool rasterFill(const Contour* cs, int nc, const Box& clip, Arena& arena
             const int i1 = r ? std::min(i0 + Arena::kRun, n) : n;
             for (int i = i0; i < i1; i++)
                 accSegment(out.data, out.stride, out.w, out.h, (float)b.x0, (float)b.y0, cs[c].pts[i],
-                           cs[c].pts[(i + 1) % n]);
+                           cs[c].pts[(i + 1) % n], span);
             if (!r) break;
         }
     }
     for (int y = 0; y < out.h; y++) {
         float* row = out.data + y * out.stride;
-        float acc = 0.f;
-        for (int x = 0; x < out.w; x++) {
-            acc += row[x];
-            const float c = std::fabs(acc);
-            // Inside a shape the sum can land a hair under 1, and the blend wouldn't treat that as
-            // solid. It is, so round it up.
-            row[x] = c > 0.99999f ? 1.f : c;
+        // The running sum, only over the cells written. Left of the first one everything is 0 and stays
+        // so; between them, and after the last, the sum (so the coverage) is what it was at the end of
+        // the one before. The intervals are sorted first, and any that overlap joined.
+        int lo[RowSpans::kN], hi[RowSpans::kN], n = 1;
+        if (span) {
+            n = span[y].n;
+            for (int k = 0; k < n; k++) {  // insertion sort by start
+                int j = k;
+                while (j > 0 && lo[j - 1] > span[y].lo[k]) lo[j] = lo[j - 1], hi[j] = hi[j - 1], j--;
+                lo[j] = span[y].lo[k], hi[j] = span[y].hi[k];
+            }
+            int m = 0;
+            for (int k = 0; k < n; k++) {
+                if (m && lo[k] <= hi[m - 1] + 1) hi[m - 1] = std::max(hi[m - 1], hi[k]);
+                else lo[m] = lo[k], hi[m] = hi[k], m++;
+            }
+            n = m;
+        } else {
+            lo[0] = 0, hi[0] = out.w - 1;  // no spans kept: sum the whole row
         }
+        float acc = 0.f, c = 0.f;
+        int x = n ? lo[0] : out.w;
+        for (int k = 0; k < n; k++) {
+            if (c != 0.f)
+                for (; x < lo[k] && x < out.w; x++) row[x] = c;  // the flat stretch before this interval
+            x = lo[k];
+            const int x1 = std::min(hi[k] + 1, out.w);
+            for (; x < x1; x++) {
+                acc += row[x];
+                c = std::fabs(acc);
+                // Inside a shape the sum can land a hair under 1, and the blend wouldn't treat that as
+                // solid. It is, so round it up.
+                c = c > 0.99999f ? 1.f : c;
+                row[x] = c;
+            }
+        }
+        if (c != 0.f)
+            for (; x < out.w; x++) row[x] = c;  // the flat stretch after the last
     }
     return true;
 }
 
-bool rasterUnion(const Contour* cs, int nc, const Box& clip, Arena& arena, Cov& out) {
+bool rasterUnion(const Contour* cs, int nc, const Box& clip, Arena& arena, Cov& out, const Box* boxes) {
     out = Cov{};
-    const Box b = intersect(arena.bounds(cs, nc), clip);
+    Box all;  // the bounds of the contours that reach the clip
+    if (boxes) {
+        for (int c = 0; c < nc; c++)
+            if (!intersect(boxes[c], clip).empty()) all = unite(all, boxes[c]);
+    } else {
+        all = arena.bounds(cs, nc);
+    }
+    const Box b = intersect(all, clip);
     if (b.empty()) return false;
     out.x0 = b.x0;
     out.y0 = b.y0;
@@ -213,7 +284,7 @@ bool rasterUnion(const Contour* cs, int nc, const Box& clip, Arena& arena, Cov& 
         return false;
     }
     for (int c = 0; c < nc; c++) {
-        const Box cb = intersect(arena.bounds(&cs[c], 1), b);
+        const Box cb = intersect(boxes ? boxes[c] : arena.bounds(&cs[c], 1), b);
         if (cb.empty()) continue;
         const int w = cb.x1 - cb.x0, h = cb.y1 - cb.y0, stride = w + 2;
         for (int i = 0; i < cs[c].n; i++)

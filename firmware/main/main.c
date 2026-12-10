@@ -52,6 +52,8 @@
 #include "pet.h"
 #include "look.h"
 #include "power.h"
+#include "link.h"
+#include "radio.h"
 #include "store.h"
 #include "senses.h"
 #include "wallclock.h"
@@ -293,8 +295,15 @@ void power_off_now(void) {
     esp_deep_sleep_start();
 }
 
-static int64_t s_wait_buf_us, s_wait_end_us, s_mid_us;  // profiling: where a frame spends its time waiting
-// Waits until frame buffer b has been sent in full, so it can be drawn into again.
+static int64_t s_wait_buf_us, s_wait_end_us, s_mid_us;  // (profiling: where a frame waits)
+#ifdef PET_PROFILE
+// (profiling: frame work time by what he was doing, to compare builds: idle, a blink, an expression change)
+enum { CASE_IDLE, CASE_BLINK, CASE_EXPR, CASE_N };
+static struct {
+    uint32_t n, fit;  // frames, and those done inside 1/60 s
+    double us, raster_us, dirty;
+} s_case[CASE_N];
+#endif
 static void buffer_free(int b) {
     const int64_t t0 = esp_timer_get_time();
     while (s_inflight[b] > 0) xSemaphoreTake(s_freed, pdMS_TO_TICKS(50));  // a window landed: was it the last of ours?
@@ -316,16 +325,15 @@ static void qr_keep(esp_qrcode_handle_t qr) {
         for (int x = 0; x < s_qr_n; x++) s_qr_mod[y * 64 + x] = esp_qrcode_get_module(qr, x, y);
 }
 
-// The screen during Wi-Fi setup (wifi_time.h): the QR code for joining his setup network, dark on a
-// white square (any phone camera reads that) in the middle of the round glass. No words on screen:
-// the QR code is the whole message. It's drawn straight into a frame buffer and sent full-screen.
-static bool show_qr(int buf, const char* text) {  // false: couldn't make the code, nothing sent
+// The screen while he's being set up: his network's QR code, dark on a white square (any phone
+// camera reads that), in the middle of the round glass. No words: the QR is the whole message.
+static void show_qr(int buf, const char* text) {
     esp_qrcode_config_t cfg = ESP_QRCODE_CONFIG_DEFAULT();
     cfg.display_func = qr_keep;
     cfg.max_qrcode_version = 10;
     cfg.qrcode_ecc_level = ESP_QRCODE_ECC_MED;
     s_qr_n = 0;
-    if (esp_qrcode_generate(&cfg, text) != ESP_OK || !s_qr_n) return false;
+    if (esp_qrcode_generate(&cfg, text) != ESP_OK || !s_qr_n) return;
     const int quiet = 3, cells = s_qr_n + 2 * quiet;
     const int m = 320 / cells;  // pixels per module: 320 px keeps the square's corners inside the circle (466 / sqrt 2 = 329)
     const int side = m * cells, o = (BOARD_LCD_W - side) / 2, q = o + quiet * m;
@@ -345,7 +353,6 @@ static bool show_qr(int buf, const char* text) {  // false: couldn't make the co
             fb[(size_t)y * BOARD_LCD_W + x] = c;
         }
     buffer_push(buf, 0, 0, 0, BOARD_LCD_W, BOARD_LCD_H, false);
-    return true;
 }
 
 // Queues one window of frame buffer buf for the panel task. x, y, w, h are panel coordinates.
@@ -389,6 +396,7 @@ static bool nap(pet_t* pet, bool shake_only, float* napped_s) {
     board_haptic_set(0.f);
     audio_sleep(true);
     board_imu_low_power(true);
+    radio_hold(RADIO_HOLD_NAP, true);  // (light sleep can't keep Bluetooth up)
     pet_senses_t sn;
     pet_get_senses(pet, &sn);
     power_nap_t n;
@@ -401,12 +409,13 @@ static bool nap(pet_t* pet, bool shake_only, float* napped_s) {
     bool you = false;  // woken by someone (not the timer or USB)
     for (;;) {
         int ms = NAP_CHECK_MS;
-        const double end = pet_timer_end(pet);
+        const double end = pet_next_wake(pet);  // (a timer, a focus session, the alarm, a reminder)
         if (end > 0.0) {
             const double left = (end - unix_now()) * 1000.0 - 300.0;  // wake 0.3 s early, ready to ring
             if (left <= 0.0) break;
             if (left < ms) ms = (int)left;
         }
+        wallclock_check(30);  // (napping, the clock drifts: kept honest, so an alarm rings on time)
         if (board_light_sleep(ms)) {
             why = "a touch or BOOT";
             you = true;
@@ -442,6 +451,8 @@ static bool nap(pet_t* pet, bool shake_only, float* napped_s) {
 
     board_imu_low_power(false);
     audio_sleep(false);
+    radio_hold(RADIO_HOLD_NAP, false);
+    wallclock_check(0);  // (the time, put right before he shows it)
     pet_redraw(pet);
     if (you) pet_play_wakeup(pet);
     *napped_s = (float)((double)(esp_timer_get_time() - t0) / 1e6);
@@ -461,9 +472,10 @@ static void pet_task(void* arg) {
 #if HEX_NO_AUDIO
     pet_set_silent(pet, 1);  // no-audio build: no sounds (and "be quiet" has nothing to quiet)
 #endif
-    look_power_on(pet);  // first boot: the eye reveal picks his eyes; after that he wakes up wearing them
-    wallclock_start(pet);  // the time, the clock format, a running timer, and the USB serial console (console.h)
-    wifi_time_start();     // the clock also syncs over Wi-Fi once a network has been set up
+    look_power_on(pet);  // first boot: the eye reveal picks its eyes; later: the little Saturn, wearing them
+    wallclock_start(pet);  // the time, the clock format, a timer it was running; clock syncs over USB
+    wifi_time_start();     // ...and over Wi-Fi, once a network's been set up
+    radio_start(pet_friend_id(pet));  // Bluetooth: Macs nearby with Hex open find him, and they play
     audio_play(pet);
     voice_init();          // voice commands: double-tap and hold the screen, and talk
     charge_start();        // logs the last battery report; charge.h has the overnight charging
@@ -514,7 +526,22 @@ static void pet_task(void* arg) {
         last = start;
 
         wallclock_update(pet);
+        radio_update(pet, link_cable_friend());  // (a friend over Bluetooth: its messages, and that it's near)
         senses_update(pet, dt);
+#ifdef PET_BENCH
+        {  // (benchmark: a new expression every 5 s, from a fixed list, after the boot's settled)
+            static const pet_expr_t kBench[] = {PET_EXPR_HAPPY, PET_EXPR_NEUTRAL, PET_EXPR_SURPRISED, PET_EXPR_NEUTRAL,
+                                                PET_EXPR_SAD, PET_EXPR_NEUTRAL, PET_EXPR_CURIOUS, PET_EXPR_NEUTRAL,
+                                                PET_EXPR_ANGRY, PET_EXPR_NEUTRAL, PET_EXPR_EXCITED, PET_EXPR_NEUTRAL};
+            static int64_t next_at = 20000000;
+            static int k;
+            if (start >= next_at) {
+                pet_set_expression(pet, kBench[k], 3.f);
+                k = (k + 1) % (int)(sizeof(kBench) / sizeof(kBench[0]));
+                next_at = start + 5000000;
+            }
+        }
+#endif
         pet_update(pet, dt);
         board_haptic_set(pet_haptic(pet));  // taps, purrs, shivers, if a motor is fitted
         if (pet_memory_should_save(pet)) store_save_memory(pet);  // every few minutes at most, and after big moments
@@ -575,9 +602,11 @@ static void pet_task(void* arg) {
         t_update += updated - start;
 
         s_mid_us += esp_timer_get_time() - updated;
-        // What changed since the last frame: up to twelve windows (the eyes, the battery liquid's
-        // surface, its bubbles...). With more, the engine joins the closest ones.
-        int rects[4 * 12], calm[12];
+#ifdef PET_PROFILE
+        const int64_t case_raster0 = t_raster;
+        const double case_dirty0 = dirty;
+#endif
+        int rects[4 * 12], calm[12];  // (up to twelve windows: its eyes', the battery liquid's surface band, its bubbles)
         const int nrect = pet_take_dirty_rects(pet, rects, calm, 12);
         bool dirty_now = nrect > 0;
         {  // Wi-Fi setup: the QR code replaces his face until setup ends, then he's redrawn whole
@@ -588,14 +617,17 @@ static void pet_task(void* arg) {
                 pair = (pair + 1) % NBUF;
                 buffer_free(buf);
                 s_inflight[buf] = 1;
-                if (!show_qr(buf, wifi_setup_qr())) s_inflight[buf] = 0;  // nothing went out, so nothing will free it
+                show_qr(buf, wifi_setup_qr());
                 qr_up = true;
             } else if (!showing && qr_up) {
                 qr_up = false;
                 pet_redraw(pet);
             }
             if (qr_up) dirty_now = false;
-            if (wifi_setup_result() < 0) pet_set_expression(pet, PET_EXPR_SAD, 2.5f);  // couldn't join the network
+            if (wifi_setup_result() < 0) pet_set_expression(pet, PET_EXPR_SAD, 2.5f);  // (couldn't join)
+            int wk, wd;
+            float wt;
+            if (wifi_weather_take(&wk, &wt, &wd)) pet_set_weather(pet, (pet_weather_t)wk, wt, wd);
         }
         if (dirty_now) {
             const int buf = pair;
@@ -674,8 +706,23 @@ static void pet_task(void* arg) {
         t_frame += end - start;
         frames++;
 #ifdef PET_PROFILE
-        if (end - stat_start > 1000000) {  // profiling builds log every second, to tell short bursts apart
-#else  // otherwise every 3 s: frame rate, where the time goes, tears, free memory
+        {
+            static int last_expr = -1;
+            static int64_t expr_at;
+            if (st.expression != last_expr) last_expr = st.expression, expr_at = end;
+            const int c = end - expr_at < 700000 ? CASE_EXPR : st.blink > 0.01f ? CASE_BLINK : CASE_IDLE;
+            if (dirty_now && !st.asleep) {
+                s_case[c].n++;
+                s_case[c].fit += end - start <= 16667;
+                s_case[c].us += (double)(end - start);
+                s_case[c].raster_us += (double)(t_raster - case_raster0);
+                s_case[c].dirty += dirty - case_dirty0;
+            }
+        }
+#endif
+#ifdef PET_PROFILE
+        if (end - stat_start > 1000000) {  // (profiling: every second, to tell quick goings-on apart)
+#else
         if (end - stat_start > 3000000) {
 #endif
             const double n = frames;
@@ -698,6 +745,16 @@ static void pet_task(void* arg) {
                              (unsigned)frames, prof, (unsigned)(g_senses_us[0] / frames), (unsigned)(g_senses_us[1] / frames),
                              (unsigned)(g_senses_us[2] / frames), (unsigned)(s_wait_buf_us / frames),
                              (unsigned)(s_wait_end_us / frames), (unsigned)(s_mid_us / frames));
+                static uint32_t n_logs;
+                if (++n_logs % 10 == 0) {  // (every ten seconds, the totals so far)
+                    static const char* kCase[CASE_N] = {"idle", "blink", "expression change"};
+                    for (int c = 0; c < CASE_N; c++)
+                        if (s_case[c].n)
+                            ESP_LOGI(TAG, "case %s: %u frames, work %.2f ms (%.1f fps), raster %.2f ms, dirty %.1f%%, %.0f%% inside 1/60 s",
+                                     kCase[c], (unsigned)s_case[c].n, s_case[c].us / s_case[c].n / 1000.0,
+                                     1e6 * s_case[c].n / s_case[c].us, s_case[c].raster_us / s_case[c].n / 1000.0,
+                                     s_case[c].dirty / s_case[c].n * 100.0, 100.0 * s_case[c].fit / s_case[c].n);
+                }
                 s_wait_buf_us = s_wait_end_us = s_mid_us = 0;
                 g_senses_us[0] = g_senses_us[1] = g_senses_us[2] = 0;
             }
@@ -744,13 +801,9 @@ void app_main(void) {
     board_button_init();
     senses_init();
     if (!board_haptic_init()) ESP_LOGI(TAG, "no haptics fitted");
-#if HEX_NO_AUDIO
-#define HELP_TRIPLE ""
-#else
-#define HELP_TRIPLE "triple = mute / unmute, "
-#endif
-    ESP_LOGI(TAG, "Hex is up. Touch: tap = poke, double tap = giggle, double tap + hold = talk (a voice command), rub = pet, hold still = battery, swipe = flick / "
-                  "down = sleep / up = perk up, circles = dizzy. BOOT: click = timer / clock, double = new eyes, "
-                  HELP_TRIPLE "hold = next look, 6 s = factory reset. PWR: the battery. Type help for serial commands.");
+#define HELP_TRIPLE "triple = the weather, "
+    ESP_LOGI(TAG, "Hex is up. Touch: tap = poke, double tap = giggle, double tap + hold = talk (a voice command), rub = pet, hold = battery, swipe = flick / "
+                  "down = sleep / up = perk up, circles = dizzy. BOOT: click = timer / clock / battery, double = new eyes, "
+                  HELP_TRIPLE "hold = next look, 6 s = factory reset");
     xTaskCreatePinnedToCore(pet_task, "pet", 16384, NULL, 5, NULL, 1);
 }

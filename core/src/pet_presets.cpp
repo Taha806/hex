@@ -42,8 +42,8 @@ LIST(kBubble, {P_EYE_COLOR, C(0xFFB0D6)}, {P_PUPIL_COLOR, C(0x8E1D5B)}, {P_PUPIL
      {P_SHAPE_SQUARE, 2.3f}, {P_LAYOUT_WIDTH, 0.64f})
 LIST(kGlow, {P_EYE_COLOR, C(0x3CE8FF)}, {P_PUPIL_ON, 0}, {P_SHAPE_SQUARE, 3.4f}, {P_SHAPE_TILT, 0.f},
      {P_LAYOUT_WIDTH, 0.36f}, {P_LAYOUT_HEIGHT, 0.7f}, {P_LAYOUT_SPACING, 0.6f}, {P_LAYOUT_Y, 0.f})
-LIST(kPlush, {P_BG_COLOR, C(0xF4E6D4)}, {P_EYE_COLOR, C(0x1A161F)}, {P_PUPIL_ON, 0}, {P_SHINE_ON, 1},
-     {P_SHINE_SIZE, 0.22f}, {P_SHAPE_TILT, 0.f}, {P_LAYOUT_WIDTH, 0.36f}, {P_LAYOUT_HEIGHT, 0.42f},
+LIST(kPlush, {P_BG_COLOR, C(0xF4E6D4)}, {P_EYE_COLOR, C(0x1A161F)}, {P_PUPIL_ON, 0},
+     {P_SHAPE_TILT, 0.f}, {P_LAYOUT_WIDTH, 0.36f}, {P_LAYOUT_HEIGHT, 0.42f},
      {P_LAYOUT_SPACING, 0.68f}, {P_LAYOUT_Y, 0.f})
 LIST(kLove, {P_EYE_COLOR, C(0xFFE9F0)}, {P_PUPIL_COLOR, C(0xFF3B7A)}, {P_PUPIL_SHAPE, 3}, {P_PUPIL_SIZE, 0.62f},
      {P_PUPIL_X, 0.2f}, {P_PUPIL_Y, -0.04f})
@@ -87,7 +87,7 @@ LIST(kShapePill, {P_SHAPE_SQUARE, 3.2f}, {P_SHAPE_TILT, 0.f}, {P_LAYOUT_WIDTH, 0
 LIST(kShapeDroplet, {P_SHAPE_POINT_TOP, 1.f}, {P_SHAPE_TOP, 1.2f}, {P_SHAPE_BOTTOM, 0.9f})
 LIST(kShapeSquare, {P_SHAPE_SQUARE, 5.5f}, {P_SHAPE_TILT, 0.f}, {P_LAYOUT_WIDTH, 0.56f}, {P_LAYOUT_HEIGHT, 0.6f})
 // lidded shapes: the face has an attitude built in, even when it's neutral
-LIST(kShapeCat, {P_SHAPE_LID, 0.26f}, {P_SHAPE_LID_SLANT, 0.25f}, {P_SHAPE_TILT, 0.f}, {P_LAYOUT_WIDTH, 0.74f},
+LIST(kShapeSly, {P_SHAPE_LID, 0.26f}, {P_SHAPE_LID_SLANT, 0.25f}, {P_SHAPE_TILT, 0.f}, {P_LAYOUT_WIDTH, 0.74f},
      {P_LAYOUT_HEIGHT, 0.84f}, {P_PUPIL_Y, -0.05f})
 LIST(kShapeSleepy, {P_SHAPE_LID, 0.32f}, {P_SHAPE_LID_SLANT, 0.f}, {P_SHAPE_LID_CURVE, 0.12f}, {P_LAYOUT_WIDTH, 0.74f},
      {P_LAYOUT_HEIGHT, 0.7f}, {P_PUPIL_Y, -0.18f})
@@ -113,12 +113,12 @@ struct ShapeDef {
     int n;
 };
 #define SHAPE(name, w, arr) {name, w, arr, N(arr)}
-// The weights: Oval and Cat are the everyday ones, Square and Kite the rare finds.
+// The weights: Oval and Egg are the everyday ones, Square and Kite the rare finds.
 static const ShapeDef kShapes[] = {
     SHAPE("Oval", 34, kShapeOval),      SHAPE("Egg", 20, kShapeEgg),         SHAPE("Tall", 14, kShapeTall),
     SHAPE("Wide", 12, kShapeWide),      SHAPE("Almond", 9, kShapeAlmond),    SHAPE("Pill", 7, kShapePill),
     SHAPE("Droplet", 5, kShapeDroplet), SHAPE("Square", 3, kShapeSquare),
-    SHAPE("Cat", 30, kShapeCat),        SHAPE("Sleepy", 6, kShapeSleepy),    SHAPE("Droopy", 6, kShapeDroopy),
+    SHAPE("Sly", 8, kShapeSly),        SHAPE("Sleepy", 6, kShapeSleepy),    SHAPE("Droopy", 6, kShapeDroopy),
     SHAPE("Round", 10, kShapeRound),    SHAPE("Button", 6, kShapeButton),    SHAPE("Lemon", 5, kShapeLemon),
     SHAPE("Bean", 6, kShapeBean),       SHAPE("Shield", 4, kShapeShield),    SHAPE("Kite", 3, kShapeKite),
 };
@@ -179,10 +179,10 @@ struct PupilDef {
 };
 // name, pupil.shape, pupil.size, weight. Dot is the round shape made tiny. Bolt (shape 10) isn't
 // rolled; it can only be chosen by hand.
-static const PupilDef kPupils[] = {{"Round", 0, 0.53f, 38.f}, {"Dot", 0, 0.12f, 12.f}, {"Slit", 1, 0.77f, 22.f},
-                                   {"Acorn", 2, 1.04f, 18.f}, {"Heart", 3, 0.62f, 3.f}, {"Star", 4, 0.56f, 3.f},
-                                   {"Ring", 5, 0.56f, 2.f},    {"Diamond", 6, 0.6f, 5.f},  {"Keyhole", 7, 0.62f, 4.f},
-                                   {"Flower", 8, 0.6f, 2.f},   {"Plus", 9, 0.56f, 2.f}};
+static const PupilDef kPupils[] = {{"Round", 0, 0.53f, 34.f}, {"Pip", 0, 0.12f, 14.f}, {"Slit", 1, 0.77f, 20.f},
+                                   {"Dome", 2, 1.04f, 10.f}, {"Heart", 3, 0.62f, 3.f}, {"Star", 4, 0.56f, 3.f},
+                                   {"Ring", 5, 0.56f, 4.f},    {"Diamond", 6, 0.6f, 6.f},  {"Keyhole", 7, 0.62f, 4.f},
+                                   {"Flower", 8, 0.6f, 3.f},   {"Plus", 9, 0.56f, 3.f}};
 
 void applyKV(float* v, const KV* kv, int n) {
     for (int i = 0; i < n; i++) v[kv[i].id] = kv[i].v;
@@ -211,7 +211,7 @@ int pick(Rng& rng, const T* items, int n, W weightOf, float& prob) {
 bool isLookParam(int i) {
     const char* g = paramInfo(i).group;
     return !std::strcmp(g, "Layout") || !std::strcmp(g, "Shape") || !std::strcmp(g, "Color") ||
-           !std::strcmp(g, "Pupil") || !std::strcmp(g, "Shine");
+           !std::strcmp(g, "Pupil");
 }
 
 }  // namespace
@@ -264,11 +264,11 @@ void pet_roll(uint32_t seed, float* v, pet_roll_t* out) {
         v[P_PUPIL_ASPECT] = 0.31f;
         v[P_PUPIL_Y] = -0.025f;
     }
-    if (pd.shape == 2) {  // acorn
+    if (pd.shape == 2) {  // dome
         v[P_PUPIL_X] = 0.19f;
         v[P_PUPIL_Y] = -0.21f;
     }
-    if (!std::strcmp(pd.name, "Dot")) {
+    if (!std::strcmp(pd.name, "Pip")) {
         v[P_PUPIL_ASPECT] = 0.8f;
         v[P_PUPIL_X] = 0.57f;
         v[P_PUPIL_Y] = -0.07f;

@@ -120,7 +120,8 @@ private:
 bool rasterFill(const Contour* cs, int nc, const Box& clip, Arena& arena, Cov& out);
 // The union of shapes that overlap: each contour is filled on its own and the most covered wins,
 // so where two edges run together they stay properly anti-aliased instead of adding up. Needs
-// twice the memory of rasterFill.
-bool rasterUnion(const Contour* cs, int nc, const Box& clip, Arena& arena, Cov& out);
+// twice the memory of rasterFill. boxes (optional) is each contour's bounds, worked out once by the
+// caller, so a band can skip the many contours that don't reach it without reading their points.
+bool rasterUnion(const Contour* cs, int nc, const Box& clip, Arena& arena, Cov& out, const Box* boxes = nullptr);
 
 }  // namespace dp

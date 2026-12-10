@@ -115,8 +115,55 @@ int voiceChecks() {
             {"rise and shine", PET_CMD_MORNING, 0},
             {"Good boy!", PET_CMD_PRAISE, 0},
             {"I love you", PET_CMD_PRAISE, 0},
-            {"set a timer", PET_CMD_NONE, 0},
-            {"the football tomorrow", PET_CMD_NONE, 0},
+            {"roll a dice", PET_CMD_DICE, 0},
+            {"Roll the dice!", PET_CMD_DICE, 0},
+            {"roll a die", PET_CMD_DICE, 0},
+            {"flip a coin", PET_CMD_COIN, 0},
+            {"heads or tails?", PET_CMD_COIN, 0},
+            {"yes or no", PET_CMD_YESNO, 0},
+            {"should I get pizza", PET_CMD_YESNO, 0},
+            {"start the stopwatch", PET_CMD_STOPWATCH, 0},
+            {"start a stop watch", PET_CMD_STOPWATCH, 0},
+            {"stop the stopwatch", PET_CMD_STOPWATCH_STOP, 0},
+            {"how long has it been", PET_CMD_STOPWATCH_SHOW, 0},
+            {"stop the stop watch", PET_CMD_STOPWATCH_STOP, 0},
+            {"stopwatch", PET_CMD_STOPWATCH_SHOW, 0},
+            {"open the stopwatch", PET_CMD_STOPWATCH_SHOW, 0},
+            {"focus", PET_CMD_DIAL, 1},
+            {"let's focus for 50 minutes", PET_CMD_FOCUS, 3000},
+            {"start a pomodoro", PET_CMD_DIAL, 1},
+            {"stop focusing", PET_CMD_STOP, 0},
+            {"how long left on my focus", PET_CMD_TIME_LEFT, 0},
+            {"take a break", PET_CMD_BREAK, 0},
+            {"take a ten minute break", PET_CMD_BREAK, 600},
+            {"wake me up at 7", PET_CMD_ALARM, 420},
+            {"wake me up at seven thirty", PET_CMD_ALARM, 450},
+            {"set an alarm for 6:30 am every day", PET_CMD_ALARM, 390 + 1440 + 2880},
+            {"alarm at seven thirty pm", PET_CMD_ALARM, 1170 + 1440},
+            {"wake me up at half past seven", PET_CMD_ALARM, 450},
+            {"set an alarm for quarter to eight", PET_CMD_ALARM, 465},
+            {"set an alarm for 19:45", PET_CMD_ALARM, 1185 + 1440},
+            {"wake me up at 730", PET_CMD_ALARM, 450},
+            {"set an alarm for seven oh five in the morning", PET_CMD_ALARM, 425 + 1440},
+            {"set an alarm for 10 minutes", PET_CMD_TIMER, 600},
+            {"wake me up in 20 minutes", PET_CMD_REMIND, 1200},
+            {"cancel the alarm", PET_CMD_ALARM_OFF, 0},
+            {"turn off the alarm", PET_CMD_ALARM_OFF, 0},
+            {"snooze", PET_CMD_SNOOZE, 0},
+            {"when is my alarm", PET_CMD_ALARM_SHOW, 0},
+            {"remind me in 20 minutes", PET_CMD_REMIND, 1200},
+            {"remind me in an hour", PET_CMD_REMIND, 3600},
+            {"remind me at 3", PET_CMD_REMIND_AT, 180},
+            {"cancel the reminder", PET_CMD_REMIND_OFF, 0},
+            {"set a timer", PET_CMD_DIAL, 0},
+            {"set an alarm", PET_CMD_DIAL, 2},
+            {"wake me up", PET_CMD_DIAL, 2},
+            {"set an alarm for every day", PET_CMD_DIAL, 12},
+            {"remind me", PET_CMD_DIAL, 3},
+            {"my alarms", PET_CMD_ALARMS, 0},
+            {"show my alarms", PET_CMD_ALARMS, 0},
+            {"when is my alarm", PET_CMD_ALARM_SHOW, 0},
+            {"the weather tomorrow", PET_CMD_NONE, 0},
             {"", PET_CMD_NONE, 0},
         };
         int bad = 0;
@@ -150,7 +197,7 @@ int voiceChecks() {
         pet_listen(r.q, 1);
         r.step(0.3f);
         pet_listen(r.q, 0);
-        const pet_command_t c3 = pet_heard(r.q, "blah blah football");
+        const pet_command_t c3 = pet_heard(r.q, "blah blah weather");
         const pet_state_t s5 = r.step(1.2f);
         pet_listen(r.q, 1);
         r.step(0.3f);
@@ -169,8 +216,23 @@ int voiceChecks() {
         failures += report("voice: listen, hear, do", ok, d);
     }
 
-    {  // "good boy": a happy wiggle or heart eyes (red hearts in his eyes, more floating up). Each
-       // should turn up at least twice across 8 seeds; red pixels on screen give the hearts away.
+    {  // three presses: the weather it knows (nothing to show yet: a "nope", and it doesn't mute); one and two still do their thing
+        Run r(4);
+        const pet_button_t t1 = r.presses(3);
+        const pet_state_t s1 = r.step(0.4f);
+        pet_set_weather(r.q, PET_WEATHER_RAIN, 9.f, 1);
+        const pet_button_t t2 = r.presses(3);
+        const pet_state_t s2 = r.step(0.6f);
+        const pet_button_t dbl = r.presses(2);
+        const pet_button_t one = r.presses(1);
+        const pet_state_t s3 = r.step(0.6f);
+        const bool ok = t1 == PET_BUTTON_TRIPLE && !s1.muted && s1.weather_showing == 0 && t2 == PET_BUTTON_TRIPLE &&
+                        s2.weather_showing == PET_WEATHER_RAIN && dbl == PET_BUTTON_DOUBLE && one == PET_BUTTON_CLICK && !s3.muted;
+        std::snprintf(d, sizeof d, "unknown: muted %d, showing %d; rain: showing %d, double %d, click %d", s1.muted,
+                      s1.weather_showing, s2.weather_showing, dbl == PET_BUTTON_DOUBLE, one == PET_BUTTON_CLICK);
+        failures += report("triple BOOT -> the weather", ok, d);
+    }
+    {  // "good boy": a happy wiggle, or heart eyes (red hearts in its eyes, hearts floating up)
         int loved = 0, wiggled = 0;
         std::vector<uint8_t> px(240 * 240 * 4);
         for (uint32_t seed = 1; seed <= 8; seed++) {

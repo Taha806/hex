@@ -5,9 +5,9 @@
 // it always wakes up with the same eyes, until they're rolled again or it's factory reset.
 //
 // Settings are saved by parameter key rather than by position, so a firmware update that adds or
-// reorders parameters keeps them. There are two groups: the look (layout, shape, colours, pupil,
-// shine) and everything else (motion, personality, senses, clock, sound). The second group comes
-// from pet_look.h until you change any of it with `set` over the console (console.h); from then on
+// reorders parameters keeps them. There are two groups: the look (layout, shape, colours, pupil)
+// and everything else (motion, personality, senses, clock, sound). The second group comes
+// from pet_look.h until you change any of it with `set` over the console (link.h); from then on
 // the saved copy is used.
 #pragma once
 
@@ -42,18 +42,20 @@ int store_get_24h(void);                    // 1 / 0, or -1 if never set (then p
 void store_set_24h(int on);
 double store_get_timer(void);               // a running timer's end, UTC seconds (0 = none)
 void store_set_timer(double unix_end);
-// The Wi-Fi networks it knows (for setting the clock), newest first. Adding a sixth forgets the oldest.
+int store_get_alarms(pet_alarm_t* out, int max);  // the alarm clock's list (how many)
+void store_set_alarms(const pet_alarm_t* a, int n);
+// The Wi-Fi networks it knows (for the time and the weather), newest first, up to STORE_WIFI_MAX
 #define STORE_WIFI_MAX 5
 typedef struct {
     char ssid[33];
     char pass[65];
 } store_wifi_t;
 int store_get_wifis(store_wifi_t out[STORE_WIFI_MAX]);  // how many
-void store_add_wifi(const char* ssid, const char* pass);  // goes to the front, replacing one of the same name
-// Anything else of the device's own, as a blob by key (NVS keys are 15 characters at most).
-// Unlike the settings above, these don't survive a factory reset (store_factory_reset() only puts
-// back what it knows about). store_get_blob() returns false if there's nothing saved under the
-// key, or it's a different size.
+void store_add_wifi(const char* ssid, const char* pass);  // (to the front; one of the same name is replaced)
+// Where it is, for the weather (from the town typed in at Wi-Fi setup)
+bool store_get_place(float* lat, float* lon, char* name, size_t name_size);
+void store_set_place(float lat, float lon, const char* name);
+// Anything else of the device's own, as a blob by key (false: none of that size saved)
 bool store_get_blob(const char* key, void* out, size_t size);
 void store_set_blob(const char* key, const void* data, size_t size);
 bool store_get_muted(void);                 // muted (triple-press BOOT)

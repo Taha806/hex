@@ -1,34 +1,28 @@
 #!/bin/bash
-# Builds the firmware, flashes it to the board over USB-C, sets the board's clock from this
-# computer, then opens the serial log so you can watch it start up (Ctrl-] to quit the log).
-#
-#   scripts/flash_device.sh              normal build
-#   scripts/flash_device.sh --no-audio   no speaker and no sounds (the mics still listen)
-#   scripts/flash_device.sh /dev/ttyACM0 pick the port yourself
-#
-# It needs ESP-IDF 5.5. If yours isn't in ~/esp/esp-idf, set IDF_PATH first, or run
-# `. $IDF_PATH/export.sh` yourself and use idf.py directly (see README.md).
+# Build the firmware and flash it to the board on USB-C, set its clock from this Mac, then show its log.
+# Usage: scripts/flash_device.sh [--no-audio | --personal] [port]   (Ctrl-] quits the log)
+#   --no-audio: no speaker, no sounds (the mics still listen)
+#   --personal: no-audio, and the classic first boot (a ball bouncing on a white screen, ...)
 set -euo pipefail
 cd "$(dirname "$0")/../firmware"
-if ! command -v idf.py >/dev/null; then
-    . "${IDF_PATH:-$HOME/esp/esp-idf}/export.sh" >/dev/null
-fi
-
+. ~/esp/esp-idf/export.sh >/dev/null
 BUILD=(-B build)
 if [ "${1:-}" = "--no-audio" ]; then
     BUILD=(-B build-noaudio -DHEX_NO_AUDIO=1)
     shift
+elif [ "${1:-}" = "--personal" ]; then
+    BUILD=(-B build-personal -DHEX_NO_AUDIO=1 -DHEX_CLASSIC_BOOT=1)
+    shift
 fi
-
-# The board shows up as /dev/cu.usbmodem* on macOS and /dev/ttyACM* on Linux
-PORT="${1:-$(ls /dev/cu.usbmodem* /dev/ttyACM* 2>/dev/null | head -1 || true)}"
+PORT="${1:-$(ls /dev/cu.usbmodem* 2>/dev/null | head -1)}"
 if [ -z "$PORT" ]; then
-    echo "No board found on USB. Plug it in with a USB-C cable that carries data (some are charge-only)."
-    echo "If it still doesn't show up: hold BOOT, plug it in (or press PWR), let go of BOOT, and try again."
+    echo "No board found on USB. Plug it in with a data USB-C cable."
+    echo "If it still doesn't show up: hold BOOT, plug it in (or press PWR), release BOOT, try again."
     exit 1
 fi
-
-echo "Flashing $PORT"
+# a log left open from the last flash (in another tab) holds the port: close it first
+if pkill -f "monitor.* -p $PORT" 2>/dev/null; then echo "(closed the log left open from the last flash)"; sleep 1; fi
+echo "Flashing $PORT${BUILD[2]:+ (${BUILD[1]#build-} build)}"
 idf.py "${BUILD[@]}" -p "$PORT" build flash
-python3 ../scripts/sync_clock.py --port "$PORT" || echo "(clock not set: run scripts/sync_clock.py once it's up)"
+python ../scripts/sync_clock.py --port "$PORT" || echo "(clock not set: run scripts/sync_clock.sh once it's up)"
 idf.py "${BUILD[@]}" -p "$PORT" monitor --no-reset

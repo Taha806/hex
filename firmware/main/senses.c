@@ -86,8 +86,7 @@ void senses_init(void) {
 
 // The setting groups that make up a look (the rest is motion, personality and sense tuning)
 static bool is_look_group(const char* g) {
-    return !strcmp(g, "Layout") || !strcmp(g, "Shape") || !strcmp(g, "Color") || !strcmp(g, "Pupil") ||
-           !strcmp(g, "Shine");
+    return !strcmp(g, "Layout") || !strcmp(g, "Shape") || !strcmp(g, "Color") || !strcmp(g, "Pupil");
 }
 
 // The BOOT button. The engine tells the presses apart (pet_feed_button) and acts on clicks itself:
@@ -142,15 +141,6 @@ static void button_update(pet_t* pet) {
     }
     if (g == PET_BUTTON_DOUBLE) {
         look_roll(pet);
-        return;
-    }
-    if (g == PET_BUTTON_TRIPLE) {
-#if !HEX_NO_AUDIO
-        // Flip mute; senses_update() notices the change below and saves it
-        pet_state_t st;
-        pet_get_state(pet, &st);
-        pet_set_muted(pet, !st.muted, 1);
-#endif
         return;
     }
     if (g != PET_BUTTON_HOLD) return;
