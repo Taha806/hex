@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Hex Customiser</title>
+  <script src="theme.js"></script>
+  <link rel="stylesheet" href="customise.css" />
+  <link rel="stylesheet" href="customiser.css" />
+  <link rel="stylesheet" href="animate/animate.css" />
+</head>
+<body>
+  <header class="top">
+    <p class="wordmark">hex</p>
+    <p class="title">Customiser</p>
+    <div class="modes" role="tablist"><button id="mode-settings" aria-pressed="true">Settings</button><button id="mode-animate" aria-pressed="false">Animate</button></div>
+    <p class="mono tag">for your Hex on the desk · free &amp; open source</p>
+    <p class="mono link" id="link" data-on="false"><i></i><span>looking for Hex…</span></p>
+    <button class="theme" id="theme" aria-label="Light or dark"></button>
+  </header>
+  <main class="app">
+    <nav class="tabs" id="tabs" role="tablist"></nav>
+    <section class="panel" aria-label="Settings">
+      <div class="pages" id="pages"></div>
+    </section>
+    <aside class="stage" aria-label="Hex">
+      <div class="device">
+        <div class="preview">
+          <div class="halo" id="halo"></div>
+          <canvas id="face" aria-label="A live preview of Hex's eyes. Click to poke him."></canvas>
+        </div>
+        <p class="mono state" id="state">&nbsp;</p>
+      </div>
+      <div class="stage-actions">
+        <button class="pill pill-mint" id="roll" disabled>roll new eyes</button>
+        <button class="pill pill-ghost" id="sync" disabled>sync clock</button>
+        <button class="pill pill-ghost" id="mute" disabled>mute</button>
+        <button class="pill pill-ghost" id="battery" disabled title="He shows his battery on his screen">battery</button>
+      </div>
+      <p class="mono note" id="note">&nbsp;</p>
+      <p class="mono hint" id="hint">plug Hex in with a USB-C cable</p>
+    </aside>
+  </main>
+  <section class="studio" id="animate" hidden aria-label="Animate"></section>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

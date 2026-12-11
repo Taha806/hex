@@ -1,0 +1,56 @@
+# Builds Hex Customiser (customiser/) for macOS (one app for Intel and Apple Silicon), Windows and Linux. Run it from the
+# Actions tab (or push a tag like customiser-v0.1.0); the installers are attached to the run as artifacts.
+# Free and open source: no licence, no signing secrets needed.
+name: customiser
+on:
+  workflow_dispatch:
+  push:
+    tags: ['customiser-v*']
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            name: macos
+            args: --target universal-apple-darwin --bundles app,dmg
+          - os: windows-latest
+            name: windows
+            args: --bundles nsis
+          - os: ubuntu-22.04
+            name: linux
+            args: --bundles appimage,deb
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: customiser
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.name == 'macos' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      - name: Linux libraries
+        if: matrix.name == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential file libxdo-dev librsvg2-dev patchelf libudev-dev pkg-config
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: customiser/src-tauri
+      - run: npm ci
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --lib
+      - run: npx tauri build ${{ matrix.args }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hex-customiser-${{ matrix.name }}
+          if-no-files-found: error
+          path: |
+            customiser/src-tauri/target/**/release/bundle/dmg/*.dmg
+            customiser/src-tauri/target/**/release/bundle/nsis/*.exe
+            customiser/src-tauri/target/**/release/bundle/appimage/*.AppImage
+            customiser/src-tauri/target/**/release/bundle/deb/*.deb

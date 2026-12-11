@@ -53,11 +53,13 @@
 
 #include "pet.h"
 #include "pet_beat.h"
+#include "pet_custom.h"
 #include "pet_math.h"
 #include "pet_memory.h"
 #include "pet_params.h"
 #include "pet_ascii.h"
 #include "pet_raster.h"
+#include "pet_voice.h"
 
 using namespace dp;
 
@@ -688,8 +690,8 @@ struct ExprTable {
         blinkStyle((int)PET_EXPR_LOVE, 0.f);
         // dancing: vibing (happy, a little squinty), and now and then eyes shut, really feeling it
         defineExpr(XP_GROOVE, "Grooving", 2.f,
-                   {{FLAT_B, 0.55f}, {FLAT_T, 0.2f}, {SCALE_Y, 0.84f}, {SCALE_X, 1.04f}, {PUPIL_SZ, 1.05f},
-                    {LOOK_Y, -0.08f}, {TILT, 19.f}, {LEAN, 1.02f}});
+                   {{FLAT_B, 0.5f}, {LID_B, 0.36f}, {SCALE_Y, 0.9f}, {SCALE_X, 1.03f}, {PUPIL_SZ, 1.05f},
+                    {LOOK_Y, -0.35f}, {TILT, 19.f}, {ROLL, 4.f}, {LEAN, 1.03f}, {HEAD_Y, 0.06f}});  // (his happy face, bopping)
         gExpr[XP_GROOVE].pub = PET_EXPR_HAPPY;
         blinkStyle((int)XP_GROOVE, 0.5f);
         defineExpr(XP_GROOVE_SHUT, "Feeling it", 2.f,
@@ -1442,8 +1444,81 @@ constexpr float kQuietRoom = -60.f;
 enum SoundKind {
     SND_TICK, SND_CLICK, SND_BEEP, SND_SET, SND_CHIME, SND_BOOP, SND_MMHM, SND_HUH, SND_TING,
     SND_WHISTLE, SND_BANG, SND_CRACKLE,  // fireworks: a rocket going up, a burst, a willow's glitter
+    SND_HELLO, SND_GIGGLE, SND_YAWN, SND_EEP, SND_HMPH, SND_DONE,  // his voice: hello, a giggle, a yawn, eep!, hmph, hooray
     SND_N
 };
+
+// His voice ("Warm", pet_voice.h): each sound as notes. The click and the fireworks aren't him, so they keep
+// their own synthesis (legacy, in renderAudio). Gains: every sound about as loud as the others.
+inline bool warmSound(int k) { return k != SND_CLICK && k != SND_WHISTLE && k != SND_BANG && k != SND_CRACKLE; }
+const hexvoice::Sound* warmSounds() {
+    using namespace hexvoice;
+    static Sound S[SND_N];
+    static bool built = false;
+    if (built) return S;
+    built = true;
+    // the dial's detents (and every other tick): a tiny, dry pip; [1], lower and firmer (every 5, the hour)
+    S[SND_TICK].add(note(0.f, 0.03f, 0.35f).pitch(kC6).env(0.001f, 0.7f, 0.02f).still().bright(10.f, 4.f).air(0.f).shape(0.2f));
+    S[SND_TICK].add(note(0.f, 0.03f, 0.75f).pitch(kG5).env(0.001f, 0.7f, 0.02f).still().bright(10.f, 4.f).air(0.f).shape(0.2f));
+    S[SND_TICK].wet = 0.f;
+    S[SND_BEEP].add(note(0.f, 0.09f).pitch(kA5).env(0.004f, 0.7f, 0.03f).still().air(0.f));  // a countdown's pip
+    S[SND_BEEP].wet = 0.05f;
+    // a timer set: up the chord
+    S[SND_SET].add(note(0.f, 0.12f).pitch(kC5).still());
+    S[SND_SET].add(note(0.1f, 0.12f).pitch(kE5).still());
+    S[SND_SET].add(note(0.2f, 0.35f).pitch(kG5).vib(5.f, 0.008f, 0.15f));
+    // the alarm (one phrase; it's played again and again)
+    S[SND_CHIME].add(note(0.f, 0.12f).pitch(kE5).still());
+    S[SND_CHIME].add(note(0.14f, 0.12f).pitch(kG5).still());
+    S[SND_CHIME].add(note(0.28f, 0.2f).pitch(kC6).still());
+    // perking up: one note, scooping in
+    S[SND_BOOP].add(note(0.f, 0.13f).path({0.f, kG5 * 0.94f, 0.06f, kG5}).env(0.008f, 0.7f, 0.05f).still());
+    // got it: "mm-hm", a note and a fall to the root
+    S[SND_MMHM].add(note(0.f, 0.1f).pitch(kE5).env(0.012f, 0.7f, 0.04f).still());
+    S[SND_MMHM].add(note(0.12f, 0.2f).path({0.f, kG5, 0.05f, kG5, 0.2f, kC5 * 1.12f}));
+    // huh?: low and level, then a tip up at the end (a question)
+    S[SND_HUH].add(note(0.f, 0.44f).path({0.f, kD5, 0.26f, kD5, 0.4f, kG5, 0.44f, kG5}).env(0.04f, 0.85f, 0.08f)
+                       .vib(5.f, 0.012f, 0.1f).shape(0.55f).bright(3.f, 2.f).air(0.05f));
+    // a glint (a wink): a tiny high two-note pip
+    S[SND_TING].add(note(0.f, 0.06f, 0.6f).pitch(kE6).env(0.003f, 0.7f, 0.03f).still().air(0.f));
+    S[SND_TING].add(note(0.045f, 0.08f, 0.5f).pitch(kG6).env(0.003f, 0.7f, 0.04f).still().air(0.f));
+    S[SND_TING].wet = 0.1f;
+    // hello: the tune of "hi-ya!": a puff of breath (the h), "hi" lifting and holding, "ya" a step lower,
+    // scooping in (the y) and falling away
+    {
+        Note puff = note(0.f, 0.05f).env(0.002f, 0.7f, 0.02f).still().air(0.35f);
+        puff.tone = false;
+        S[SND_HELLO].add(puff);
+    }
+    S[SND_HELLO].add(note(0.015f, 0.16f).path({0.f, kD5 * 0.985f, 0.06f, kD5 * 1.02f, 0.16f, kD5}).env(0.02f, 0.7f, 0.04f)
+                         .still().air(0.f).bright(6.f, 3.f));
+    S[SND_HELLO].add(note(0.215f, 0.24f).path({0.f, kA4 * 0.92f, 0.03f, kA4, 0.12f, kA4, 0.24f, kA4 * 0.94f})
+                         .env(0.01f, 0.8f, 0.09f).vib(5.5f, 0.008f, 0.12f).air(0.f).bright(6.f, 2.5f));
+    // a giggle: a quick tumble down the scale
+    {
+        const float f[5] = {kE6, kD6, kC6, kA5, kG5};
+        for (int i = 0; i < 5; i++)
+            S[SND_GIGGLE].add(note(0.07f * (float)i, i < 4 ? 0.0595f : 0.14f, i < 4 ? 0.9f : 1.f).pitch(f[i]).env(0.004f, 0.6f, 0.03f).still());
+    }
+    // a yawn: up, and a long slow sink
+    S[SND_YAWN].add(note(0.f, 1.2f).path({0.f, kE5, 0.25f, kG5, 0.8f, kD5, 1.2f, kA4}).env(0.12f, 0.9f, 0.35f)
+                        .vib(4.5f, 0.018f, 0.3f).bright(4.f, 2.f).air(0.06f));
+    // eep! (a real bang): a quick jump up
+    S[SND_EEP].add(note(0.f, 0.14f).path({0.f, kC6, 0.05f, kG6, 0.14f, kE6}).env(0.003f, 0.7f, 0.05f).still());
+    // hmph (cross with you): a drop, breathy and dull
+    S[SND_HMPH].add(note(0.f, 0.2f).path({0.f, kD5, 0.2f, kG4}).env(0.008f, 0.7f, 0.06f).still().shape(0.6f).bright(5.f, 2.f).air(0.08f));
+    // a focus session done: up the chord, and a held top note
+    S[SND_DONE].add(note(0.f, 0.14f).pitch(kC5).still());
+    S[SND_DONE].add(note(0.1f, 0.14f).pitch(kE5).still());
+    S[SND_DONE].add(note(0.2f, 0.14f).pitch(kG5).still());
+    S[SND_DONE].add(note(0.3f, 0.7f).path({0.f, kC6 * 0.97f, 0.08f, kC6, 0.7f, kC6}).env(0.012f, 0.8f, 0.06f).vib(5.5f, 0.014f, 0.25f));
+    S[SND_DONE].wet = 0.18f;
+    // (as loud as each other, measured; the tick and beep a touch under)
+    //                                 tick  click beep  set   chime boop  mmhm  huh   ting  (fireworks)        hello giggl yawn  eep   hmph  done
+    static const float kGain[SND_N] = {1.f, 1.f, 0.9f, 1.f, 1.05f, 1.f, 1.f, 1.1f, 1.45f, 1.f, 1.f, 1.f, 1.05f, 1.05f, 1.2f, 0.95f, 0.9f, 0.95f};
+    for (int k = 0; k < SND_N; k++) S[k].gain = kGain[k];
+    return S;
+}
 
 constexpr int N_DIGIT_PTS = 32;  // points around one morphing stroke
 constexpr int N_DIGIT_CLIP = N_DIGIT_PTS + 4;  // (cut by its window while a digit rolls)
@@ -3907,6 +3982,36 @@ const IdleBit kBits[] = {
 constexpr int kBitSlowBlinkIdx = 12, kBitEyeRollIdx = 5, kBitSighIdx = 6, kBitAhemIdx = 29;  // must match kBits' order
 #undef BIT
 constexpr int kBitCount = (int)(sizeof(kBits) / sizeof(kBits[0]));
+
+// His animations that a Hex pack can redo (pet_custom.h, section 6): ids 0-63 are the idle bits above (in their
+// order), 64 on these. Only ever add to the end, so ids made by the app stay put.
+struct Story {
+    const char* group;
+    const char* name;
+    const SeqKey* keys;
+    int n;
+};
+#define STORY(group, name, keys) {group, name, keys, (int)(sizeof(keys) / sizeof(keys[0]))}
+const Story kStories[] = {
+    STORY("Sleep", "Wake up", kWake), STORY("Sleep", "Fall asleep", kFallAsleep),
+    STORY("Touch", "Poke", kPoke), STORY("Touch", "Poke: gasp", kPokeGasp), STORY("Touch", "Poke: bright", kPokeBright),
+    STORY("Touch", "Poke: teehee", kPokeTeehee), STORY("Touch", "Poke on the nose", kPokeNose),
+    STORY("Touch", "Poke in the eye", kPokeEye), STORY("Touch", "Poke: hey!", kPokeHey), STORY("Touch", "Poke: cross", kPokeMad),
+    STORY("Touch", "Giggle (double tap)", kGiggle), STORY("Touch", "Flick", kFlick), STORY("Touch", "After a stroke", kPetAfter),
+    STORY("Touch", "Love", kLove), STORY("Moving", "Tossed (fun)", kTossFun), STORY("Moving", "Tossed (scared)", kTossScared),
+    STORY("Power", "Plugged in", kCharge), STORY("Power", "Plugged in: sip", kChargeSip),
+    STORY("Power", "Plugged in: jolt", kChargeJolt), STORY("Power", "Plugged in: hum", kChargeHum),
+    STORY("Power", "Battery full", kBattFull), STORY("Power", "Battery ok", kBattOk), STORY("Power", "Battery low", kBattLow),
+    STORY("Power", "Battery empty", kBattEmpty), STORY("Power", "Battery charging", kBattCharge),
+    STORY("Greetings", "Wiggle hello", kGreetWiggle), STORY("Greetings", "Reunion", kGreetReunion),
+    STORY("Greetings", "Shy hello", kGreetShy), STORY("Greetings", "Glance hello", kGreetGlance),
+    STORY("Greetings", "Sulky hello", kGreetSulk),
+    STORY("Voice", "Got it", kGotIt), STORY("Voice", "Huh?", kHuh), STORY("Voice", "Ponder", kPonder),
+    STORY("Voice", "Nope", kNope), STORY("Voice", "Celebrate", kCelebrate),
+};
+#undef STORY
+constexpr int kStoryBase = 64, kStoryCount = (int)(sizeof(kStories) / sizeof(kStories[0]));
+static_assert(kBitCount <= kStoryBase, "idle bits and stories share the redo ids");
 constexpr int kBitSeeThatIdx = kBitCount - 4, kBitSawThatIdx = kBitCount - 3, kBitStargazeIdx = kBitCount - 2,
               kBitShakeOffIdx = kBitCount - 1;
 // After these, sometimes a check on you: "did you see?" (proud of it) or "saw that?" (a bit embarrassed).
@@ -4373,7 +4478,8 @@ struct pet {
     // ---- dancing to music
     bool canDance() const {
         return P()[P_SENSE_DANCE] > 0.5f && autoMode && !asleep && peek == PEEK_NONE && !ringing && !sn.down &&
-               !listening && !sn.airborne && dizzy < 0.05f && (seq == nullptr || (bit >= 0 && bitAuto)) && !revealing();
+               !listening && !sn.airborne && dizzy < 0.05f && (seq == nullptr || (bit >= 0 && bitAuto)) && !revealing() &&
+               custClip < 0;  // (not over a made animation: it plays as made, music or not)
     }
     // A proper dance, in time: it notices (oh! music), then it's off. A new move every 8 beats (a big bob
     // and sway, side steps, hops, head-banging), a flourish every 16, music notes rising, for as long as
@@ -4387,9 +4493,10 @@ struct pet {
     void danceStep() {
         const bool hear = beats.music && canDance();
         if (!dancing && hear) {  // oh! music
+            customTrigger(dp::TRIG_MUSIC, -1, false);
             dancing = true;
             beatN = 0;
-            danceMove = (int)(rng.f01() * 4.f);
+            danceMove = (int)(rng.f01() * 6.f);
             if (seq) endSeq();
             temp = -1;
             setTemp(XP_NOTICE, 0.5f);
@@ -4427,7 +4534,7 @@ struct pet {
         lastActivity = t;  // music keeps it from getting drowsy
         buzz(0.18f, 0.02f, kDanceLead);  // delayed by the lead, so it's felt right on the beat
         if (beatN < 2) return;  // the first beat is just to find its feet
-        if (beatN % 8 == 1) danceMove = (danceMove + 1 + (int)(rng.f01() * 3.f)) % 4;  // a new move
+        if (beatN % 8 == 1) danceMove = (danceMove + 1 + (int)(rng.f01() * 5.f)) % 6;  // a new move
         const float side = beatN % 2 ? 1.f : -1.f, per = beats.period;
         int face = XP_GROOVE;
         switch (danceMove) {
@@ -4451,13 +4558,31 @@ struct pet {
                 jolt(0.5f * per, 0.f, -1.6f, -0.8f);
                 danceRoll = 5.f * side;
                 break;
+            case 4:  // swinging, eyes up: looking up one way, then the other
+                head[0].v += 1.8f * side;
+                head[1].v += 1.2f;
+                danceRoll = 11.f * side;
+                glanceSteps = 0;
+                glance = {0.38f * side, 0.32f};
+                glanceUntil = t + 0.8f * per;
+                if (beatN % 4 == 0) face = XP_BEAM;
+                break;
+            case 5:  // the smile pops on the beat: happy, beaming, happy...
+                bounce.v -= 0.6f;
+                head[1].v -= 1.4f;
+                danceRoll = 7.f * side;
+                jel[0].v -= 0.25f;
+                jel[1].v -= 0.25f;
+                if (beatN % 2 == 0) face = XP_BEAM;
+                break;
             default:  // head-banging, eyes shut, really feeling it
                 head[1].v -= 3.f;
                 bounce.v -= 0.7f;
                 danceRoll = 4.f * side;
-                face = XP_GROOVE_SHUT;
+                face = beatN % 4 == 3 ? XP_GROOVE : XP_GROOVE_SHUT;  // (a peek out now and then)
                 break;
         }
+        if (danceMove <= 2 && beatN % 4 == 0) face = XP_BEAM;  // (the bar's big beat: a bigger smile)
         if (beatN % 16 == 0) {  // a flourish: a big stretch, a twinkle
             bounce.v += 1.5f;
             head[1].v += 2.5f;
@@ -4713,7 +4838,7 @@ struct pet {
                     if (yh > -1.3f && ts < (float)(wxEnd - wxT0) - kWxOut) {
                         const int e = std::fabs(x - ey[0].cx) < std::fabs(x - ey[1].cx) ? 0 : 1;
                         jel[e].v -= 0.35f;
-                        if (wxHash(k, 3) < 0.12f) blinkStart = t;  // (one in the eye: a blink)
+                        if (wxHash(k, 3) < 0.12f && std::max(blink[0], blink[1]) < 0.02f) blinkStart = t;  // (one in the eye: a blink; never mid-blink, which would pop it open)
                     }
                 }
             }
@@ -6190,6 +6315,27 @@ struct pet {
     double perfT0 = 0.0;
     int perfKi = 0, perfSecond = 1, perfPending = -1;
     float perfSide = 1.f, perfFrom[2][POSE_N] = {}, perfOff[2][POSE_N] = {};
+    // ---- a Hex pack (pet_custom.h): the owner's own poses, animations, idles and reactions
+    dp::CustomPack* cust = nullptr;
+    std::vector<SeqKey> custKeys;     // the playing clip's actions, as a story (so it's interrupted like one)
+    int custClip = -1;                // what's playing (-1: nothing)
+    bool custSleepAfter = false;      // (it stood in for dozing off: asleep at the end)
+    float custOut[2][POSE_N] = {}, custW = 0.f;
+    // The lower lid's cut (a lid rising from below) is only an in-between of LID_B: on the way from his ∩ squint
+    // to open eyes it would flash up for a frame or two. A clip never shows more of it than its two ends have.
+    float custCut[2] = {9.f, 9.f};
+    static float cheekOf(float lb) { lb = clampf(lb, 0.f, 1.f); return std::min(lb * 1.8f, 0.85f) * (1.f - smooth01(0.45f, 0.9f, lb)); }
+    float custAdd[2][POSE_N] = {};    // a clip played over his own face: how far it is from its first pose, added on
+    bool custHoldOn = false;          // the studio holding a pose still to work on it
+    bool custFrozen = false;          // the studio's timeline paused part-way in (pet_custom_seek): time stands still
+    bool custSeeking = false;         // (getting there: quietly, no sounds or buzzes)
+    bool custSnapIn = false;          // started from a held pose (the studio): at full strength at once, no blend from his own
+    float quietS = 0.f;               // his own touches easing back after a made pose lets go (never popping in)
+    float custHold[2][POSE_N] = {};
+    int custPending = -1;             // "as well": once its own reaction is done
+    double custPendingUntil = 0.0;
+    std::vector<double> custRuleAt;   // each rule's last go (cooldowns)
+    int custMinute = -1;              // (time-of-day rules: once a minute)
     int arcExpr = -1, arcVar = -1;
     double arcSince = 0.0;
     Spring surge;
@@ -6469,15 +6615,21 @@ struct pet {
     double selfUntil = -10.0;  // its own sounds are playing until then, so the mic hearing them doesn't startle it
     // shortest length of each sound in seconds, in SND_ order (a cue's len can make it longer)
     static constexpr float kSoundDur[SND_N] = {0.02f, 0.014f, 0.1f, 0.6f, 1.1f, 0.12f, 0.26f, 0.22f, 0.32f,
-                                               0.8f, 0.9f, 1.4f};
+                                               0.8f, 0.9f, 1.4f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f};  // (the legacy ones')
+    static float soundDur(int kind) {  // how long it sounds (his voice: its notes, and the room's tail)
+        return warmSound(kind) ? warmSounds()[kind].len + 0.3f : kSoundDur[kind];
+    }
+    hexvoice::NoteVoice notes[24];
+    hexvoice::Room room;
+    int roomLeft = 0;  // samples of the room's tail still to run
 
     void sound(int kind, float delay = 0.f, float amp = 1.f, float len = 0.f) {
-        if (muted) return;
+        if (muted || custSeeking) return;
         // focusing: it keeps quiet with you (only what you asked for, and the end, make a sound)
         if (focusing() && kind != SND_SET && kind != SND_MMHM && kind != SND_HUH && kind != SND_CHIME && kind != SND_TING &&
-            kind != SND_BEEP)
+            kind != SND_BEEP && kind != SND_DONE)
             return;
-        const float dur = std::max(kSoundDur[kind], len);
+        const float dur = std::max(soundDur(kind), len);
         selfUntil = std::max(selfUntil, t + delay + dur + 0.25f);  // 0.25 s for speaker/mic latency and the room's echo
         const uint32_t h = cueHead.load(std::memory_order_relaxed);
         if (h - cueTail.load(std::memory_order_acquire) >= 32u) return;  // ring full (audio not running?): drop it
@@ -6499,13 +6651,39 @@ struct pet {
         if (mutedA.load(std::memory_order_relaxed)) {  // muted: silence, and queued cues are thrown away rather than saved for later
             cueTail.store(cueHead.load(std::memory_order_acquire), std::memory_order_release);
             for (Voice& v : voices) v.kind = -1;
+            for (hexvoice::NoteVoice& v : notes) v.n = nullptr;
+            room.clear();
+            roomLeft = 0;
             std::memset(out, 0, sizeof(int16_t) * (size_t)frames);
             return 0;
         }
-        // pick up new cues; if all 12 voices are busy the first one gets stolen
+        room.setRate(rate);
+        const float dt = 1.f / (float)rate;
+        // pick up new cues
         for (uint32_t tl = cueTail.load(std::memory_order_relaxed); tl != cueHead.load(std::memory_order_acquire);
              tl = cueTail.load(std::memory_order_relaxed)) {
             const SoundCue c = cues[tl % 32u];
+            if (warmSound(c.kind)) {  // his voice: a playing note for each of its notes
+                const hexvoice::Sound& sd = warmSounds()[c.kind];
+                for (int k = 0; k < sd.n; k++) {
+                    if (c.kind == SND_TICK && k != (c.amp >= 0.6f ? 1 : 0)) continue;  // (a firmer one: lower)
+                    const hexvoice::Note& nt = sd.notes[k];
+                    hexvoice::NoteVoice* nv = nullptr;
+                    for (hexvoice::NoteVoice& q : notes)
+                        if (!q.n) {
+                            nv = &q;
+                            break;
+                        }
+                    if (!nv) break;  // (all busy: it's a lot at once anyway)
+                    *nv = hexvoice::NoteVoice{};
+                    nv->n = &nt;
+                    nv->t = -(c.delay + nt.at);
+                    nv->amp = (c.kind == SND_TICK ? 1.f : c.amp) * sd.gain;
+                    nv->wet = sd.wet;
+                }
+                cueTail.store(tl + 1u, std::memory_order_release);
+                continue;
+            }
             Voice* v = &voices[0];
             for (Voice& vv : voices)
                 if (vv.kind < 0) {
@@ -6520,7 +6698,13 @@ struct pet {
             cueTail.store(tl + 1u, std::memory_order_release);
         }
         const float* kDur = kSoundDur;
-        const float vol = clampf(volume.load(std::memory_order_relaxed), 0.f, 1.f) * 0.55f, dt = 1.f / (float)rate;  // 0.55: headroom
+        const float vol = clampf(volume.load(std::memory_order_relaxed), 0.f, 1.f) * 0.55f;  // 0.55: headroom
+        // his voice: per-sample constants
+        static const hexvoice::Tables tab;
+        const float kBright = std::exp(-dt / 0.08f), kPuff = std::exp(-dt / 0.03f);
+        const float nA = 1.f - std::exp(-kTau * 3000.f * dt), maxFc = 0.45f * (float)rate;
+        bool live = roomLeft > 0;
+        for (const hexvoice::NoteVoice& q : notes) live = live || q.n;
         // one-pole low-pass coefficients for the firework bang: 1.8 kHz for the crack, 320 Hz for the rumble
         const float kCrack = 1.f - std::exp(-kTau * 1800.f * dt), kRumble = 1.f - std::exp(-kTau * 320.f * dt);
         const float popFade = std::exp(-dt / 0.0016f);  // each crackle pop dies in ~1.6 ms
@@ -6615,6 +6799,79 @@ struct pet {
                 }
                 acc += x;
             }
+            if (live) {  // his voice
+                float wetIn = 0.f;
+                for (hexvoice::NoteVoice& v : notes) {
+                    const hexvoice::Note* n = v.n;
+                    if (!n) continue;
+                    const float tau = v.t;
+                    v.t += dt;
+                    if (tau < 0.f) continue;
+                    if (tau >= n->dur) {
+                        v.n = nullptr;
+                        continue;
+                    }
+                    if (tau < dt) {  // (its first sample: its envelope's rates)
+                        const float dec = n->decay < 0.f ? 0.5f * n->dur : n->decay, r = std::min(n->rel, 0.5f * n->dur);
+                        v.dec = 1.f;
+                        v.rel = 1.f;
+                        v.bright = 1.f;
+                        v.puff = 1.f;
+                        v.lp = v.nlp = 0.f;
+                        v.ph1 = v.ph2 = v.vph = 0.f;
+                        // (stash the per-sample factors in the spare fields: decay, release)
+                        v.amp = v.amp;  // (as set)
+                        v.wet = v.wet;
+                        v.decK = std::exp(-dt / std::max(dec * 0.3f, 1e-3f));
+                        v.relK = std::exp(-5.f * dt / std::max(r, 1e-3f));
+                        v.relAt = n->dur - r;
+                    }
+                    float f = n->freqAt(tau);
+                    if (n->vibDepth > 0.f) {
+                        v.vph += n->vibRate * dt;
+                        if (v.vph >= 1.f) v.vph -= 1.f;
+                        const float ease = clampf((tau - n->vibDelay) / 0.15f, 0.f, 1.f);
+                        f *= 1.f + n->vibDepth * ease * hexvoice::Tables::look(tab.sine, v.vph);
+                    }
+                    float x = 0.f;
+                    if (n->tone) {
+                        v.ph1 += f * 0.998269f * dt;
+                        v.ph2 += f * 1.001734f * dt;
+                        v.ph1 -= (float)(int)v.ph1;
+                        v.ph2 -= (float)(int)v.ph2;
+                        x = 0.5f * (hexvoice::Tables::look(tab.sine, v.ph1) + hexvoice::Tables::look(tab.sine, v.ph2) +
+                                    n->wave * (hexvoice::Tables::look(tab.harm, v.ph1) + hexvoice::Tables::look(tab.harm, v.ph2)));
+                        const float fc = std::min(f * (n->brightB + (n->brightA - n->brightB) * v.bright), maxFc);
+                        v.bright *= kBright;
+                        const float w = kTau * fc * dt, a = w / (1.f + w);
+                        v.lp += a * (x - v.lp);
+                        x = v.lp;
+                    }
+                    if (n->breath > 0.f) {
+                        v.nlp += nA * (white() - v.nlp);
+                        x += n->breath * 3.f * v.nlp * v.puff;
+                        v.puff *= kPuff;
+                    }
+                    const float u = tau / n->att;
+                    float e = u < 1.f ? u * std::sqrt(u) : 1.f;
+                    e *= n->sus + (1.f - n->sus) * v.dec;
+                    v.dec *= v.decK;
+                    if (tau >= v.relAt) v.rel *= v.relK;
+                    e *= v.rel;
+                    const float o = 0.6f * v.amp * n->amp * e * x;  // (as loud as his old sounds)
+                    acc += o;
+                    wetIn += o * v.wet;
+                }
+                if (wetIn != 0.f) roomLeft = (int)(0.6f * (float)rate);
+                if (roomLeft > 0) {
+                    acc += room.step(wetIn);
+                    if (--roomLeft == 0) room.clear();
+                }
+                if (i + 1 < frames) {
+                    live = roomLeft > 0;
+                    for (const hexvoice::NoteVoice& q : notes) live = live || q.n;
+                }
+            }
             acc *= vol;
             acc = acc / (1.f + std::fabs(acc));  // soft limit, so stacked sounds squash instead of clipping
             const int sv = (int)std::lround(acc * 32767.f);
@@ -6634,6 +6891,7 @@ struct pet {
     double hapticFrom = 0.0;  // start of the frame being reported, so a pulse shorter than a frame still gets felt
 
     void buzz(float amp, float dur, float delay = 0.f) {  // reuses whichever slot finishes soonest
+        if (custSeeking) return;  // scrubbing the studio's timeline: no buzzes
         Pulse* best = &pulses[0];
         for (Pulse& pl : pulses)
             if (pl.at + pl.dur < best->at + best->dur) best = &pl;
@@ -6764,7 +7022,10 @@ struct pet {
     bool motionInit = false;
     pet_scratch scratch;  // working memory for plain pet_render(); callers rendering on several cores bring their own
 
-    ~pet() { delete guest; }
+    ~pet() {
+        delete guest;
+        customUnload();
+    }
     pet(const pet&) = delete;
     pet& operator=(const pet&) = delete;
     pet(int w, int h, uint32_t seed) : W(w), H(h), rng(seed) {
@@ -6812,7 +7073,7 @@ struct pet {
             asleep = false;
             if (imoodForced < 0) setIdleMood(rng.f01() < 0.6f ? IM_SLEEPY : pickMood(0.f), false);  // 60% of wake-ups start in the sleepy mood
             feel.energy = std::min(feel.energy, 0.3f);  // still drowsy for a minute or so
-            playSequence(kWake, (int)(sizeof(kWake) / sizeof(kWake[0])));
+            if (!customTrigger(dp::TRIG_WAKE)) playSequence(kWake, (int)(sizeof(kWake) / sizeof(kWake[0])));
         } else if (seq == kFallAsleep) {  // nudged while dozing off: it snaps out of it
             endSeq();
             startBlink();
@@ -6824,6 +7085,10 @@ struct pet {
     void fallAsleep() {
         if (asleep || seq == kFallAsleep || swUi) return;
         dozedAlone = false;
+        if (customTrigger(dp::TRIG_SLEEP)) {
+            custSleepAfter = true;
+            return;
+        }
         playSequence(kFallAsleep, (int)(sizeof(kFallAsleep) / sizeof(kFallAsleep[0])));
     }
 
@@ -6847,6 +7112,14 @@ struct pet {
     }
 
     void playSequence(const SeqKey* keys, int n) {
+        if (cust && cust->nRedos && keys != custKeys.data()) {  // the owner redid this one: theirs instead
+            const int id = storyId(keys);
+            for (int i = id >= 0 ? 0 : cust->nRedos; i < cust->nRedos; i++)
+                if (cust->redos[i].story == id && customPlay(cust->redos[i].clip)) {
+                    for (int k = 0; k < n; k++) custSleepAfter = custSleepAfter || keys[k].act == ACT_SLEEP;
+                    return;
+                }
+        }
         endSeq();
         seq = keys;
         seqN = n;
@@ -6871,6 +7144,220 @@ struct pet {
         eyesDur = 0.f;
         momRoll = momYaw = 0.f;
         momLean = 1.f;
+    }
+
+    // ---- Hex packs (pet_custom.h)
+    static int storyId(const SeqKey* keys) {
+        for (int i = 0; i < kBitCount; i++)
+            if (kBits[i].keys == keys) return i;
+        for (int i = 0; i < kStoryCount; i++)
+            if (kStories[i].keys == keys) return kStoryBase + i;
+        return -1;
+    }
+    static Expr* faceBackup() {  // the engine's own faces, from before any pack redid them
+        static Expr saved[PET_EXPR_COUNT];
+        static bool have = false;
+        if (!have) {
+            for (int i = 0; i < PET_EXPR_COUNT; i++) saved[i] = gExpr[i];
+            have = true;
+        }
+        return saved;
+    }
+    void customUnload() {
+        if (custClip >= 0 && seq == custKeys.data()) endSeq();
+        custClip = custPending = -1;
+        if (cust) {
+            Expr* saved = faceBackup();
+            for (int i = 0; i < cust->nFaces; i++)
+                if (cust->faces[i].face < PET_EXPR_COUNT) gExpr[cust->faces[i].face] = saved[cust->faces[i].face];
+            dp::customFree(cust);
+            cust = nullptr;
+        }
+    }
+    bool customLoad(const uint8_t* bytes, size_t len) {
+        float neutral[2][dp::CUSTOM_POSE_CH];
+        Expr* saved = faceBackup();
+        std::memcpy(neutral[0], saved[PET_EXPR_NEUTRAL].l, sizeof(neutral[0]));
+        std::memcpy(neutral[1], saved[PET_EXPR_NEUTRAL].r, sizeof(neutral[1]));
+        dp::CustomPack* pk = len ? dp::customParse(bytes, len, neutral) : nullptr;
+        if (len && !pk) return false;
+        customUnload();
+        cust = pk;
+        if (!cust) return true;  // (an empty pack: back to how he came)
+        custRuleAt.assign(cust->nRules, -1e9);
+        for (int i = 0; i < cust->nFaces; i++) {
+            const dp::CustomFace& f = cust->faces[i];
+            if (f.face >= PET_EXPR_COUNT) continue;
+            std::memcpy(gExpr[f.face].l, cust->poses[f.pose].v[0], sizeof(gExpr[f.face].l));
+            std::memcpy(gExpr[f.face].r, cust->poses[f.pose].v[1], sizeof(gExpr[f.face].r));
+        }
+        return true;
+    }
+    bool customOnlyMine(int face) const {  // a redone face shown as it was made, without his variants
+        if (!cust) return false;
+        for (int i = 0; i < cust->nFaces; i++)
+            if (cust->faces[i].face == face) return (cust->faces[i].flags & 1) != 0;
+        return false;
+    }
+    static constexpr float kCustTail = 0.15f;  // a clip blends in over this, and (not looping) back to him after its end
+    bool customPlay(int clip) {
+        if (!cust || clip < 0 || clip >= cust->nClips) return false;
+        custSnapIn = false;
+        const dp::CustomClip& C = cust->clips[clip];
+        custKeys.clear();
+        for (int i = 0; i < C.nEvents; i++) {
+            const dp::CustomEvent& E = C.events[i];
+            static const uint8_t ok[] = {ACT_BLINK, ACT_BOUNCE, ACT_GLANCE, ACT_SHIVER, ACT_LOOK, ACT_EYES, ACT_ARC, ACT_HEAD,
+                                         ACT_LEAN, ACT_KICK, ACT_CROSS, ACT_HOME, ACT_BUZZ, ACT_SPARKLE, ACT_SOUND, ACT_JELLY,
+                                         ACT_GLINT, ACT_LOVE};
+            if (std::find(std::begin(ok), std::end(ok), E.act) == std::end(ok)) continue;
+            SeqKey k{E.t, -1, 1.f, E.act, E.a, E.b, E.c};
+            auto at = std::upper_bound(custKeys.begin(), custKeys.end(), k, [](const SeqKey& a, const SeqKey& b) { return a.at < b.at; });
+            custKeys.insert(at, k);
+        }
+        // (a clip that doesn't loop plays all of its length, then hands back to him over a short tail)
+        custKeys.push_back(SeqKey{(C.flags & 1) ? C.length : C.length + kCustTail, -1, 1.f, (C.flags & 1) ? (int)ACT_NONE : (int)ACT_END, 0.f, 0.f, 0.f});
+        battUntil = std::min(battUntil, t);  // (a status display showing goes away for it)
+        playSequence(custKeys.data(), (int)custKeys.size());
+        seqSide = 1.f;  // (just as made: never the mirror image a story of his last played)
+        for (Heart& h : hearts)  // (his own music notes from before don't float on over it)
+            if (h.note) h.life = 0.f;
+        custClip = clip;
+        custW = 0.f;
+        custPending = -1;
+        return true;
+    }
+    bool customPlaying() {
+        if (custClip >= 0 && (!cust || seq != custKeys.data())) {
+            custClip = -1;
+            if (custSleepAfter) {
+                custSleepAfter = false;
+                wakeWhy = "-";
+                asleep = true;
+            }
+        }
+        return custClip >= 0;
+    }
+    // A trigger happened: true if a rule played something instead of his own reaction.
+    bool customTrigger(int trig, int detail = -1, bool canReplace = true) {
+        if (!cust) return false;
+        const float now = hasTime() ? todMin(memNow()) : -1.f;
+        for (int i = 0; i < cust->nRules; i++) {
+            const dp::CustomRule& R = cust->rules[i];
+            if (R.trigger != trig || (R.detail >= 0 && R.detail != detail)) continue;
+            if (!(R.when & (asleep ? 2 : 1))) continue;
+            if (R.from != R.to) {
+                if (now < 0.f) continue;
+                const bool in = R.from < R.to ? (now >= R.from && now < R.to) : (now >= R.from || now < R.to);
+                if (!in) continue;
+            }
+            if (t - custRuleAt[i] < (double)R.cooldown) continue;
+            if (R.chance < 100 && rng.f01() * 100.f >= (float)R.chance) continue;
+            custRuleAt[i] = t;
+            if (R.action == 1) {  // a face for a few seconds
+                if (R.target < PET_EXPR_COUNT) setTemp((int)R.target, 3.f);
+                return canReplace && R.mode == 0;
+            }
+            if (canReplace && R.mode == 0) {
+                if (asleep) wakeWhy = "-", asleep = false;
+                customPlay(R.target);
+                return true;
+            }
+            custPending = R.target;
+            custPendingUntil = t + 8.0;
+            return false;
+        }
+        return false;
+    }
+    // Every frame (before the physics): the clip's pose for now; a pending one when he's free; time rules.
+    void customStep() {
+        if (cust && hasTime()) {
+            const int m = (int)todMin(memNow());
+            if (m != custMinute) {
+                if (custMinute >= 0) customTrigger(dp::TRIG_TIME, m);
+                custMinute = m;
+            }
+        }
+        if (custPending >= 0 && !customPlaying()) {
+            if (t > custPendingUntil) custPending = -1;
+            else if (!seq && temp < 0 && !asleep) customPlay(custPending);
+        }
+        custCut[0] = custCut[1] = 9.f;
+        if (!customPlaying()) {
+            custW = 0.f;
+            std::memset(custAdd, 0, sizeof(custAdd));
+            return;
+        }
+        const dp::CustomClip& C = cust->clips[custClip];
+        float lt = (float)(t - seqStart);
+        if ((C.flags & 1) && lt >= C.length) {  // (round again)
+            seqStart = t;
+            seqI = 0;
+            lt = 0.f;
+        }
+        // (started from the studio's paused pose, it ends paused on its last frame, as the studio then shows it:
+        // not handed back to his own look for a moment first)
+        if (custSnapIn && !(C.flags & 1) && lt >= C.length) custFrozen = true;
+        float o[2][dp::CUSTOM_POSE_CH];
+        dp::customClipPose(cust, &C, std::min(lt, C.length), o);  // (the tail holds the last pose as it hands back)
+        std::memcpy(custOut, o, sizeof(o));
+        if (!(C.flags & 8)) {
+            float lo[2], hi[2];
+            dp::customClipEnds(cust, &C, std::min(lt, C.length), LID_B, lo, hi);
+            for (int e = 0; e < 2; e++) custCut[e] = std::max(cheekOf(lo[e]), cheekOf(hi[e]));
+        }
+        custW = custSnapIn ? 1.f : std::min(1.f, lt / kCustTail);
+        if (!(C.flags & 1)) custW = std::min(custW, std::max(0.f, (C.length + kCustTail - lt) / kCustTail));
+        if (C.nKeys == 0 && C.nTracks == 0) custW = 0.f;  // (only actions: his own face carries on)
+        if (C.flags & 8) {  // over his own face: just its changes from its first pose, on top of whatever face he has
+            float b[2][dp::CUSTOM_POSE_CH];
+            dp::customClipPose(cust, &C, 0.f, b);
+            const bool flip = poseFlip();
+            for (int e = 0; e < 2; e++)
+                for (int c = 0; c < POSE_N; c++) {
+                    const int s = (e == 1) != flip ? 1 : 0;
+                    custAdd[e][c] = custW * (o[s][c] - b[s][c]);
+                }
+        }
+    }
+    float customIdleWeight(int i, bool attending) const {
+        const dp::CustomIdle& I = cust->idles[i];
+        if (attending && !(I.flags & 1)) return 0.f;
+        float w = I.weight;
+        if (I.moods && !(I.moods & (1u << imood))) w *= 0.25f;  // (much likelier in the moods it suits)
+        return w;
+    }
+    bool custSoft() const { return custFlag(2); }
+    bool custFlag(int f) const { return custClip >= 0 && cust && (cust->clips[custClip].flags & f); }
+    // A clip's own choices (the studio's switches): 4 his life carries on over it (blinks, breathing, darting, his
+    // mood's tint, his sway), 8 it plays over his own face (its changes added to it) rather than as its own face.
+    bool custOver() const { return custFlag(8); }
+    // How much his own life is kept off: a held pose, or a clip that hasn't asked for it (as it blends in).
+    float custQuietK() const { return custHoldOn ? 1.f : (custClip >= 0 && !custSoft() && !custFlag(4) ? clampf(custW, 0.f, 1.f) : 0.f); }
+    // How much a made pose is shown just as made, 0..1: a held pose, or a clip that isn't soft (as it blends in).
+    // There his own touches stay off it: the mood's tint on the lids and pupils, the bottom lid's lag, his blinks.
+    float custExactK() const { return custHoldOn ? 1.f : (custClip >= 0 && !custSoft() && !custOver() ? clampf(custW, 0.f, 1.f) : 0.f); }
+    void customTargets() {  // a soft clip: his springs carry him to its poses
+        if (custW <= 0.f || !custSoft()) return;
+        const bool flip = poseFlip();
+        for (int e = 0; e < 2; e++)
+            for (int c = 0; c < POSE_N; c++) poseTgt[e][c] += custW * (custOut[(e == 1) != flip ? 1 : 0][c] - poseTgt[e][c]);
+    }
+    void customExact() {  // after the physics: a clip (not soft) or a held pose is shown just as made
+        if (custHoldOn) {
+            for (int e = 0; e < 2; e++)
+                for (int c = 0; c < POSE_N; c++) pose[e][c].y = custHold[e][c] - perfOff[e][c], pose[e][c].v = 0.f;
+            return;
+        }
+        if (custW <= 0.f || custSoft() || custOver()) return;
+        const bool flip = poseFlip();
+        for (int e = 0; e < 2; e++)
+            for (int c = 0; c < POSE_N; c++) {
+                Spring& s = pose[e][c];
+                const float want = custOut[(e == 1) != flip ? 1 : 0][c] - perfOff[e][c];
+                s.y += custW * (want - s.y);
+                if (custW >= 1.f) s.v = 0.f;
+            }
     }
 
     bool hasBattery() const { return t - sn.battAt < 30.f && sn.battPct >= 0.f; }
@@ -6936,6 +7423,7 @@ struct pet {
         listening = 0;
         if (temp == XP_LISTEN) temp = -1;
         if (!any) return PET_CMD_NONE;  // you said nothing: it just settles back
+        customTrigger(dp::TRIG_VOICE, (int)cmd, false);
         seen();
         lastActivity = t;
         if (seq) endSeq();
@@ -7389,6 +7877,7 @@ struct pet {
     void greet(float away) {
         const float tr = trust(), warm = 0.5f * tr + 0.5f * mem.temper.sociable;
         const float hour = 3600.f, day = 86400.f;
+        if (grudgeW <= 0.35f) sound(SND_HELLO, 0.15f, away >= 7.f * day ? 0.55f : away >= hour ? 1.f : 0.75f);  // hi-ya! (shy: softly)
         if (grudgeW > 0.35f) {
             playSequence(kGreetSulk, SEQ_N(kGreetSulk));
         } else if (away >= 7.f * day) {
@@ -7709,6 +8198,7 @@ struct pet {
     }
 
     void startRinging(int kind = RING_TIMER) {
+        customTrigger(dp::TRIG_ALARM, kind, false);
         ringing = true;
         ringKind = kind;
         if (kind == RING_TIMER) {
@@ -8015,8 +8505,7 @@ struct pet {
             lastActivity = t;
             endSeq();
         }
-        sound(SND_SET);
-        sound(SND_TING, 0.45f);
+        sound(SND_DONE);
         buzz(0.5f, 0.04f);
         buzz(0.5f, 0.04f, 0.2f);
         if (seq) endSeq();
@@ -9616,7 +10105,7 @@ struct pet {
     // resting face is the plain one 40% of the time) and, unless keepSide, which way round it goes.
     // Sequences mirror their own way, so this only flips moods. A hint (hintVar, hintFlip) overrides both.
     void chooseFace(bool keepSide) {
-        const int n = variantCount(shown);
+        const int n = customOnlyMine(shown) ? 1 : variantCount(shown);
         int v = 0;
         if (hintVar >= 0) {
             v = std::min(hintVar, n - 1);
@@ -9922,6 +10411,7 @@ struct pet {
             if (s >= 1.f) beatPose = -1;
             else if (s > 0.f) addPose(beatPose, beatAmt * std::sin(kPi * s));
         }
+        customTargets();
         clampLids();
     }
     void clampLids() {  // blends stack up, so keep the lids and flats in 0..1
@@ -9935,6 +10425,7 @@ struct pet {
         float w = (kBits[i].weight + kBits[i].curious * cur) * bitAffinity(kBits[i].affinity) *
                   (kBits[i].calm ? 1.f : 1.f - 0.85f * relaxW);
         if (kBits[i].silly) w *= lerpf(0.3f, 3.f, playfulness());  // a playful one is sillier
+        if (cust && i < cust->nBuiltinIdle) w *= cust->builtinIdle[i];  // (the owner's say)
         if (i == kBitSlowBlinkIdx) w *= lerpf(0.4f, 2.4f, trust());   // the trusting cat blink
         if (i == kBitEyeRollIdx) w *= 1.f + 2.f * grudgeW;
         if (i == kBitSighIdx) w *= 1.f + 2.f * mopeyW;
@@ -10014,6 +10505,21 @@ struct pet {
             float total = 0.f;
             for (int i = 0; i < kBitCount; i++)
                 if (i != lastBit && (!attending || kBits[i].audience)) total += bitWeight(i, cur);
+            float own = 0.f;  // the owner's own idles (pet_custom.h)
+            for (int i = 0; cust && i < cust->nIdles; i++) own += customIdleWeight(i, attending);
+            if (own > 0.f && rng.f01() * (total + own) >= total) {
+                float r = rng.f01() * own;
+                for (int i = 0; i < cust->nIdles; i++) {
+                    r -= customIdleWeight(i, attending);
+                    if (r <= 0.f) {
+                        const float len = cust->clips[cust->idles[i].clip].length;
+                        customPlay(cust->idles[i].clip);
+                        bit = -1;
+                        nextBit = t + len + rng.range(2.f, 6.f) / std::max(0.3f, k) * (attending ? 2.f : 1.f);
+                        return;
+                    }
+                }
+            }
             if (total <= 0.f) {
                 nextBit = t + 2.f;
                 return;
@@ -10304,6 +10810,10 @@ struct pet {
     // taps its foot, surprised has aftershocks, scared darts its eyes, suspicious shifts them, curious
     // tilts one way and the other, sleepy nods, bored slumps, proud lifts its chin.
     float lidBLag[2] = {};  // the lower lid (its face's and a take's), eased: it never jumps up or flickers
+    // Where the lower lid last came to rest and where it's heading: on the way between them it shows no more of
+    // the cut (a lid rising from below, LID_B's in-between) than either end does, so going from open eyes to his
+    // ∩ arch (or back, as a face or a clip hands back) never flashes a flat slanted lid on the way.
+    float lbFrom[2] = {}, lbTo[2] = {};
     float moodLayer = 0.f;     // how much the mood's look shows (eased)
     bool bitKeepsMood = false;  // the story playing is a quiet one, that keeps it (kMoodKeepers)
 
@@ -10599,6 +11109,7 @@ struct pet {
         while (seq && seqI < seqN && t - seqStart >= seq[seqI].at) {
             const SeqKey& k = seq[seqI++];
             if (k.expr >= 0) {
+                if (k.expr == XP_YAWN && seqExpr != XP_YAWN) sound(SND_YAWN, 0.f, 0.8f);  // a yawn
                 seqExpr = k.expr;
                 seqSpeed = k.speed;
             }
@@ -10738,7 +11249,8 @@ struct pet {
         const float s0 = now <= 0.f ? 0.f : std::sqrt(now);
         blinkStart = t - s0 * kBlinkClose * scale;
         blinkScale = scale;
-        if (hold < 0.f) {  // three blink lengths: none (55%), 0.15 s (30%) and 0.225 s (15%)
+        const bool mid = now > 0.02f;
+        if (hold < 0.f) {  // his three blink lengths: a flick, a short one, a slow one
             const float r = rng.f01();
             hold = r < 0.62f ? 0.f : (r < 0.88f ? 0.1f : 0.32f);
         }
@@ -10747,6 +11259,8 @@ struct pet {
         const int lead = rng.f01() < 0.5f ? 0 : 1;  // one eye leads by a few ms, which reads as alive
         blinkLag[lead] = 0.f;
         blinkLag[1 - lead] = rng.range(0.005f, 0.025f);
+        if (mid)  // (each eye carries on closing from just where its lids are: a new lag would pop one open for a frame)
+            for (int e = 0; e < 2; e++) blinkLag[e] = (s0 - std::sqrt(clampf(blink[e], 0.f, 1.f))) * kBlinkClose * scale;
     }
 
     void scheduleBlink(float moodRate = 1.f) {
@@ -10943,6 +11457,7 @@ struct pet {
         if (annoyAfter > 0.f && t >= annoyAfter) {
             annoyAfter = -1.f;
             setTemp(PET_EXPR_ANNOYED, 2.5f);
+            sound(SND_HMPH);  // hmph
         }
         if (happyAfter > 0.f && t >= happyAfter) {
             happyAfter = -1.f;
@@ -11079,6 +11594,8 @@ struct pet {
             const float want = pose[e][LID_B].y + perfOff[e][LID_B];
             const float tau = std::max(want, lidBLag[e]) > 0.55f ? 0.06f : 0.18f;
             lidBLag[e] += (want - lidBLag[e]) * (1.f - std::exp(-dt / tau));
+            lbTo[e] = poseTgt[e][LID_B] + perfOff[e][LID_B] + custAdd[e][LID_B];
+            if (std::fabs(lidBLag[e] - lbTo[e]) < 0.02f && std::fabs(want - lbTo[e]) < 0.02f) lbFrom[e] = lbTo[e];
         }
         {  // the mood's look: at rest and through the quiet stories; off for the rest, and asleep, dizzy, dancing
             const bool quiet = seq == nullptr || (bit >= 0 && bitKeepsMood);
@@ -11735,8 +12252,9 @@ struct pet {
                         axisScale(slideDir, 1.f - slideSq.y, 1.f + 0.5f * slideSq.y)),
                     S);
         const float breath = std::sin(breathPh) * p[P_MOTION_BREATH] * (1.f + 0.35f * relaxW);  // relaxed: slower, deeper
-        const float rollRad = (roll.y + pose[1][ROLL].y + perfOff[1][ROLL] + level.y + sloshRoll.y) * kDeg;
-        const float leanK = lean.y * (pose[1][LEAN].y + perfOff[1][LEAN]);
+        const float ek = custQuietK();  // (a made pose or clip: only its own roll and lean, none of his)
+        const float rollRad = ((roll.y + level.y + sloshRoll.y) * (1.f - ek) + pose[1][ROLL].y + perfOff[1][ROLL] + custAdd[1][ROLL]) * kDeg;
+        const float leanK = lerpf(lean.y, 1.f, ek) * (pose[1][LEAN].y + perfOff[1][LEAN] + custAdd[1][LEAN]);
 
         Box all;
         for (int e = 0; e < 2; e++) {
@@ -13052,9 +13570,11 @@ struct pet {
         E.nNeck = 0;
         E.light = blob.on ? blob.light : 0.f;
         float pv[POSE_N];
-        for (int c = 0; c < POSE_N; c++) pv[c] = pose[e][c].y + perfOff[e][c];
-        pv[LID_B] = lidBLag[e];
-        if (moodLayer > 0.001f) {  // the mood's look (moodW: each mood eases in and out over a couple of seconds)
+        for (int c = 0; c < POSE_N; c++) pv[c] = pose[e][c].y + perfOff[e][c] + (c == ROLL || c == LEAN ? 0.f : custAdd[e][c]);
+        const float exactK = custExactK(), quietK = std::max(custQuietK(), quietS);
+        pv[LID_B] = lerpf(lidBLag[e], pv[LID_B], quietK);
+        const float lbBase = pv[LID_B];  // (before the mood's own lower lid, which is meant)
+        if (const float moodLayer = this->moodLayer * (1.f - quietK); moodLayer > 0.001f) {  // the mood's look (moodW: each mood eases in and out over a couple of seconds)
             MoodTint mt{};
             float pup = 0.f, wsum = 0.f;
             for (int m = 0; m < IM_COUNT; m++) {
@@ -13138,7 +13658,18 @@ struct pet {
         // with a slight upward bow, slanted (lowest by the nose, rising to the outer corner), meeting the
         // eye's sides in crisp corners, not rounded ones; more and it hands over to the full ∩ arch (below)
         const float lbK = clampf(pv[LID_B], 0.f, 1.f);
-        const float cheekK = std::min(lbK * 1.8f, 0.85f) * (1.f - smooth01(0.45f, 0.9f, lbK)) * (1.f - lidClose) *
+        float cutK = cheekOf(lbK);
+        if (!custHoldOn) {  // (his own lid on the way between two: no more cut than either shows; a clip's own
+                            // lids are kept to its poses' just below, so this one steps aside as a clip takes over)
+            float cap = std::max(cheekOf(lbFrom[e]), cheekOf(lbTo[e]));
+            if (std::fabs(pv[LID_B] - lbBase) > 1e-4f) cap = std::max(cap, cutK);  // (a mood's own lower lid: as it is)
+            cutK += (std::min(cutK, cap) - cutK) * (1.f - custExactK());
+        }
+        if (!custHoldOn && custCut[0] < 9.f) {  // (a clip's in-between: no more cut than its ends show)
+            const float cap = custCut[(e == 1) != poseFlip() ? 1 : 0], xk = custExactK();
+            cutK += (std::min(cutK, cap) - cutK) * xk;
+        }
+        const float cheekK = cutK * (1.f - lidClose) *
                              (1.f - clampf(pv[CHEV], 0.f, 1.f));
         for (int i = 0; i < N_BODY; i++) {
             V2 q{loc[i].x * halfW, loc[i].y * halfH};
@@ -13149,7 +13680,10 @@ struct pet {
             }
             if (cheekK > 0.001f) {  // (a soft max, so the lid meets the eye's sides with a small rounded corner)
                 const float xn = q.x / std::max(halfW, 1e-6f), yn = q.y / std::max(halfH, 1e-6f);
-                const float yc = -1.f + cheekK * (1.f + 0.3f * xn * preOuter - 0.2f * xn * xn);  // (a slight bow)
+                // (a slight bow and slant; LID_B_ANG tips it further, LID_B_CRV bows it up (+) or scoops it (-))
+                const float slB = 0.3f + 0.6f * clampf(pv[LID_B_ANG], -1.f, 1.f);
+                const float bwB = 0.2f + 0.5f * clampf(pv[LID_B_CRV], -0.8f, 1.f);
+                const float yc = -1.f + cheekK * (1.f + slB * xn * preOuter - bwB * xn * xn);
                 // (it comes in soft, like the bottom of the eye easing flat, and only sharpens into crisp corners
                 // once it's properly up: no jump from a round bottom to a cut one)
                 const float sk = std::max(0.008f, 0.8f * cheekK * (1.f - smooth01(0.1f, 0.45f, cheekK)));  // (grows from nothing)
@@ -13429,9 +13963,10 @@ struct pet {
         } else if (E.pupilOn) {
             V2 pu[N_PUPIL], ho[N_HOLE];
             int n = 0, nh = 0;
-            const bool hearts = heartPupils();
-            const int holShape = t - holidaySwapAt >= kSwap ? holidayShape() : -1;  // swaps once the old pupils have shrunk away
-            const int faceShape = t - faceSwapAt >= kSwap ? facePupil : facePupilPrev;
+            const bool made = exactK > 0.5f;  // (a made pose: the look's own pupils, not a face's, hearts or a holiday's)
+            const bool hearts = !made && heartPupils();
+            const int holShape = !made && t - holidaySwapAt >= kSwap ? holidayShape() : -1;  // swaps once the old pupils have shrunk away
+            const int faceShape = made ? -1 : t - faceSwapAt >= kSwap ? facePupil : facePupilPrev;
             const bool special = hearts || holShape >= 0;
             const int shape = hearts ? 3 : holShape >= 0 ? holShape : faceShape >= 0 ? faceShape : (int)(p[P_PUPIL_SHAPE] + 0.5f);
             const float aspect = special ? 1.f : faceShape == 1 ? 0.55f : faceShape >= 0 ? 1.f : p[P_PUPIL_ASPECT];
@@ -15451,6 +15986,7 @@ struct pet {
                     lastScareT = t;
                     bond(TR_CONFIDENCE, -0.004f);
                     buzz(0.9f, 0.05f);
+                    sound(SND_EEP, 0.08f);  // eep!
                     if (asleep) {
                         wakeWhy = "a bang";
                         wakeStartled();
@@ -15514,7 +16050,8 @@ struct pet {
                     else if (chargeLast < 0 && rng.f01() < 0.25f) k = 3;
                     chargeLast = k;
                     boltsFrom = boltsUntil = -1.0;
-                    if (k == 0) {
+                    if (customTrigger(dp::TRIG_PLUGGED)) {
+                    } else if (k == 0) {
                         playSequence(kCharge, SEQ_N(kCharge));
                         boltsFrom = t + 0.75;
                         boltsUntil = t + 1.95;
@@ -15585,24 +16122,77 @@ struct pet {
     // 0.1 s, so a long stall just slows him down for a frame instead of flinging the springs.
     uint32_t prof[PR_UPDATE_N] = {};
     void update(float dt) {
+        if (custFrozen) return;  // (paused part-way into one of the studio's animations: just as it is there)
         dt = clampf(dt, 0.f, 0.1f);
         t += dt;
         tw = (float)std::fmod(t, 4096.0);
         volume.store(P()[P_SOUND_VOLUME], std::memory_order_relaxed);
         uint32_t t0 = PROF_T();
+        // Held still for the studio's pose editor (pet_custom_hold): none of his own life (no blinks, glances,
+        // breathing, wandering pupils, idles or reactions), just the pose, so it can be worked on.
+        const bool still = custHoldOn;
+        float keep[4] = {};
+        static constexpr int kLife[4] = {P_MOTION_BREATH, P_MOTION_DRIFT, P_MOTION_SACCADE, P_MOTION_PULSE};
+        if (still) {
+            for (int i = 0; i < 4; i++) keep[i] = cur[kLife[i]], cur[kLife[i]] = 0.f;
+            blinkStart = nextBlink = t + 1e6;  // (no blink coming)
+            nextBit = std::max(nextBit, t + 2.0);
+        } else if (const float ek = custQuietK(); ek > 0.f) {
+            // a made clip: his own life (breathing, drifting, darting, pulsing pupils) fades out under it
+            for (int i = 0; i < 4; i++) keep[i] = cur[kLife[i]], cur[kLife[i]] *= 1.f - ek;
+            nextBlink = std::max(nextBlink, t + 0.8);  // (his own blinks wait: the clip's blinks are its own)
+        }
+        const bool lifeKept = still || custQuietK() > 0.f;
         updateBlink();
         morph(dt);
         PROF(prof[PR_MORPH], t0);
         t0 = PROF_T();
-        senseStep(dt);
+        if (!still) senseStep(dt);
         PROF(prof[PR_SENSE], t0);
         t0 = PROF_T();
-        behave(dt);
+        if (!still) behave(dt);
+        else {
+            for (int e = 0; e < 2; e++) gazeTarget[e] = {custHold[e][LOOK_X], custHold[e][LOOK_Y]};
+            headTarget = {custHold[1][HEAD_X], custHold[1][HEAD_Y]};
+        }
+        const V2 actEyes = bitEyes();
+        const bool actLook = seqLookOn || arcOn || t < crossUntil || t < glanceUntil || glanceSteps > 0 ||
+                             std::fabs(actEyes.x) + std::fabs(actEyes.y) > 1e-3f;  // (the clip's own look actions lead then)
+        if (const float ek = still || actLook ? 0.f : custExactK(); ek > 0.f) {  // a made clip says where he looks, not his attention
+            const bool flip = poseFlip();
+            for (int e = 0; e < 2; e++) {
+                const float* o = custOut[(e == 1) != flip ? 1 : 0];
+                gazeTarget[e].x += ek * (o[LOOK_X] - gazeTarget[e].x), gazeTarget[e].y += ek * (o[LOOK_Y] - gazeTarget[e].y);
+            }
+            headTarget.x += ek * (custOut[1][HEAD_X] - headTarget.x), headTarget.y += ek * (custOut[1][HEAD_Y] - headTarget.y);
+        } else if (custOver() && !still) {  // over his face: its looks and head moves on top of his own
+            for (int e = 0; e < 2; e++) gazeTarget[e].x += custAdd[e][LOOK_X], gazeTarget[e].y += custAdd[e][LOOK_Y];
+            headTarget.x += custAdd[1][HEAD_X], headTarget.y += custAdd[1][HEAD_Y];
+        }
+        if (const float qk = still ? 0.f : custQuietK(); qk > 0.f) pwNow.x *= 1.f - qk, pwNow.y *= 1.f - qk;  // (his pupils don't wander off on their own)
         PROF(prof[PR_BEHAVE], t0);
         t0 = PROF_T();
+        customStep();
         const int steps = std::max(1, (int)std::ceil(dt / (1.f / 240.f)));
         const float h = dt / (float)steps;
         for (int i = 0; i < steps; i++) physics(h);
+        customExact();
+        quietS = std::max(custQuietK(), quietS - dt / 0.3f);
+        if (still)  // (held: the lower lid's glide keeps up, so nothing stale shows when it lets go)
+            for (int e = 0; e < 2; e++) lidBLag[e] = pose[e][LID_B].y + perfOff[e][LID_B];
+        if (still) {
+            for (int e = 0; e < 2; e++)
+                for (int k = 0; k < 2; k++) gaze[e][k].reset(k ? gazeTarget[e].y : gazeTarget[e].x);
+            head[0].reset(headTarget.x), head[1].reset(headTarget.y);
+            // (settled at rest at once: nothing wobbling on, and none of his own roll, lean or tilt left over,
+            // so only the pose shows)
+            for (Spring* sp : {&bounce, &jel[0], &jel[1], &lean}) sp->reset(1.f);
+            for (Spring* sp : {&pulse, &roll, &goo[0], &goo[1], &level, &surge, &sloshZ, &sloshRoll, &slosh[0][0], &slosh[0][1],
+                               &slosh[1][0], &slosh[1][1]})
+                sp->reset(0.f);
+            for (Spring* sp : {&inert[0][0], &inert[0][1], &inert[1][0], &inert[1][1]}) sp->reset(sp->xp);
+            pwNow = pwFrom = pwTo = pwBase = {0.f, 0.f};  // (his pupils' own wandering, centred)
+        }
         PROF(prof[PR_PHYSICS], t0);
         t0 = PROF_T();
         updateBlink();
@@ -15613,6 +16203,8 @@ struct pet {
         t0 = PROF_T();
         measureMotion(dt);
         PROF(prof[PR_MOTION], t0);
+        if (lifeKept)
+            for (int i = 0; i < 4; i++) cur[kLife[i]] = keep[i];
         bumpShapeGeneration();  // shape bounds cached before this frame are stale now
     }
 
@@ -15754,6 +16346,24 @@ struct pet {
         }
         const bool touch = ev == PET_EVENT_POKE || ev == PET_EVENT_PET || ev == PET_EVENT_GIGGLE;
         if (touch || ev == PET_EVENT_SHAKE || ev == PET_EVENT_FLICK) endSpell();  // you've got his attention: any mood spell he's in ends
+        {  // a reaction from the owner's Hex pack (pet_custom.h) plays instead of his own, if one fits
+            int trig = -1;
+            switch (ev) {
+                case PET_EVENT_POKE: trig = dp::TRIG_POKE; break;
+                case PET_EVENT_GIGGLE: trig = dp::TRIG_DOUBLE_TAP; break;
+                case PET_EVENT_PET: trig = dp::TRIG_STROKE; break;
+                case PET_EVENT_SHAKE: trig = dp::TRIG_SHAKE; break;
+                case PET_EVENT_FLICK: trig = dp::TRIG_FLICK; break;
+                case PET_EVENT_LOUD: trig = dp::TRIG_LOUD; break;
+                case PET_EVENT_COLD: trig = dp::TRIG_COLD; break;
+                case PET_EVENT_BATTERY: trig = dp::TRIG_BUTTON; break;
+                default: break;
+            }
+            if (trig >= 0 && customTrigger(trig)) {
+                lastActivity = t;
+                return;
+            }
+        }
         if (touch && !asleep && t - ahemAt < 9.0 && autoMode) {  // he was trying to get your attention (the ahem) under 9 s ago, and you came!
             activity();
             cheerUp();
@@ -15909,6 +16519,7 @@ struct pet {
                 if (greeting()) break;
                 cutBlink();
                 for (int i = 0; i < 3; i++) buzz(0.45f, 0.03f, 0.18f * (float)i);  // he-he-he
+                sound(SND_GIGGLE);
                 temp = -1;
                 playSequence(kGiggle, SEQ_N(kGiggle));
                 seqSide = pokeAt.x < 0.f ? -1.f : 1.f;
@@ -16730,6 +17341,88 @@ void pet_params_transition(pet_t* p, const float* values, float seconds) {
     } else {
         p->morphBlinkAt = -10.f;
     }
+}
+
+static void custUnfreeze(pet_t* p) {  // (a paused animation let go of: it ends, and he goes on)
+    if (!p->custFrozen) return;
+    p->custFrozen = false;
+    if (p->customPlaying()) p->endSeq();
+    p->custPending = -1;
+}
+int pet_custom_load(pet_t* p, const uint8_t* bytes, size_t len) { custUnfreeze(p); return p->customLoad(bytes, len) ? 1 : 0; }
+int pet_custom_play(pet_t* p, int clip) { return pet_custom_play_from(p, clip, 0.f); }
+int pet_custom_play_from(pet_t* p, int clip, float from) {
+    const bool held = p->custHoldOn || p->custFrozen;  // (from a pose being worked on: it's already showing; no blend)
+    custUnfreeze(p);
+    p->custHoldOn = false;
+    if (!p->customPlay(clip)) return 0;
+    p->custSnapIn = held;
+    if (from > 0.f) {  // (part-way in: from there, its actions before that left out)
+        p->seqStart = p->t - from;
+        while (p->seqI < p->seqN - 1 && p->seq[p->seqI].at < from) p->seqI++;
+    }
+    p->customStep();  // (its pose and strength now, not a frame late: the first frame would show his own look)
+    return 1;
+}
+int pet_custom_seek(pet_t* p, int clip, float at) {
+    custUnfreeze(p);
+    p->custHoldOn = false;
+    at = std::max(0.f, at);
+    const float from = std::max(0.f, at - 3.f);  // (his actions take at most a few seconds: played from a little before)
+    if (!pet_custom_play_from(p, clip, from)) return 0;
+    p->custSeeking = true;
+    for (float s = from; s < at - 1e-4f; s += 1.f / 60.f) p->update(std::min(1.f / 60.f, at - s));
+    p->custSeeking = false;
+    p->custFrozen = true;
+    return 1;
+}
+void pet_custom_stop(pet_t* p) {
+    custUnfreeze(p);
+    if (p->customPlaying()) p->endSeq();
+    p->custPending = -1;
+}
+int pet_custom_playing(pet_t* p) { return p->customPlaying() ? p->custClip : -1; }
+void pet_custom_hold(pet_t* p, const float* pose) {
+    custUnfreeze(p);
+    if (p->custHoldOn && !pose) p->blinkStart = -10.0, p->nextBlink = p->t + 1.5;  // (back to life)
+    p->custHoldOn = pose != nullptr;
+    if (pose)
+        for (int e = 0; e < 2; e++)
+            for (int c = 0; c < POSE_N; c++) p->custHold[e][c] = pose[e * POSE_N + c];
+}
+int pet_custom_trigger(pet_t* p, int trigger, int detail) {
+    if (trigger < 0 || trigger >= dp::TRIG_COUNT) return 0;
+    return p->customTrigger(trigger, detail) || p->custPending >= 0 ? 1 : 0;
+}
+int pet_story_count(void) { return kStoryBase + kStoryCount; }
+static const SeqKey* storyKeys(int id, int* n) {
+    if (id >= 0 && id < kBitCount) return *n = kBits[id].n, kBits[id].keys;
+    if (id >= kStoryBase && id < kStoryBase + kStoryCount) return *n = kStories[id - kStoryBase].n, kStories[id - kStoryBase].keys;
+    return *n = 0, nullptr;
+}
+const char* pet_story_name(int id) {
+    static char buf[64];
+    if (id >= 0 && id < kBitCount) std::snprintf(buf, sizeof(buf), "Idle|%s", kBits[id].name);
+    else if (id >= kStoryBase && id < kStoryBase + kStoryCount)
+        std::snprintf(buf, sizeof(buf), "%s|%s", kStories[id - kStoryBase].group, kStories[id - kStoryBase].name);
+    else return nullptr;
+    return buf;
+}
+int pet_story_keys(int id, float* out, int max) {
+    int n = 0;
+    const SeqKey* k = storyKeys(id, &n);
+    for (int i = 0; i < n && i < max; i++) {
+        float* o = out + 7 * i;
+        o[0] = k[i].at, o[1] = (float)k[i].expr, o[2] = k[i].speed, o[3] = (float)k[i].act, o[4] = k[i].a, o[5] = k[i].b, o[6] = k[i].c;
+    }
+    return n;
+}
+int pet_face_total(void) { return XP_TOTAL; }
+const char* pet_face_name(int face) { return face >= 0 && face < XP_TOTAL ? gExpr[face].name : ""; }
+void pet_face_pose(int face, float* out) {
+    if (face < 0 || face >= XP_TOTAL) face = PET_EXPR_NEUTRAL;
+    const Expr& e = face < PET_EXPR_COUNT ? pet::faceBackup()[face] : gExpr[face];
+    for (int c = 0; c < POSE_N; c++) out[c] = e.l[c], out[POSE_N + c] = e.r[c];
 }
 
 }  // extern "C"

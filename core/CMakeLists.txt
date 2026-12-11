@@ -6,7 +6,7 @@
 # draws the same pixels the studio previews.
 if(ESP_PLATFORM)
     idf_component_register(
-        SRCS "src/pet.cpp" "src/pet_raster.cpp" "src/pet_presets.cpp" "src/pet_audio.cpp"
+        SRCS "src/pet.cpp" "src/pet_raster.cpp" "src/pet_presets.cpp" "src/pet_audio.cpp" "src/pet_custom.cpp"
         INCLUDE_DIRS "include"
         PRIV_INCLUDE_DIRS "src")
     # (-mtext-section-literals: the engine's big; its constants kept by their code, or the far ones can't be reached)
@@ -18,7 +18,7 @@ if(ESP_PLATFORM)
 else()
     cmake_minimum_required(VERSION 3.16)
     project(petcore CXX)
-    add_library(petcore STATIC src/pet.cpp src/pet_raster.cpp src/pet_presets.cpp src/pet_audio.cpp)
+    add_library(petcore STATIC src/pet.cpp src/pet_raster.cpp src/pet_presets.cpp src/pet_audio.cpp src/pet_custom.cpp)
     target_include_directories(petcore PUBLIC include PRIVATE src)
     target_compile_features(petcore PUBLIC cxx_std_17)
 endif()

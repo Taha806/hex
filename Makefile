@@ -25,9 +25,10 @@ SIZE ?= 466
 
 .PHONY: check video sheet clean
 
-check: $(B)/core_check $(B)/power_check
+check: $(B)/core_check $(B)/power_check $(B)/custom_check
 	$(B)/core_check
 	$(B)/power_check
+	$(B)/custom_check
 
 $(B)/core_check: $(ENGINE) $(CHECKS) $(HEADERS) | $(B)
 	$(CXX) $(CXXFLAGS) $(INC) $(ENGINE) $(CHECKS) -o $@
@@ -37,6 +38,10 @@ $(B)/power_check: $(ENGINE) tools/power_check.cpp firmware/main/power.c firmware
 	$(CC) $(CFLAGS) -c -Icore/include firmware/main/power.c -o $(B)/pc_power.o
 	$(CC) $(CFLAGS) -c firmware/main/orient.c -o $(B)/pc_orient.o
 	$(CXX) $(CXXFLAGS) $(INC) -Ifirmware/main $(ENGINE) tools/power_check.cpp $(B)/pc_power.o $(B)/pc_orient.o -o $@
+
+# custom_check builds Hex packs (the customiser's animations) and plays them through the engine
+$(B)/custom_check: $(ENGINE) tools/custom_check.cpp $(HEADERS) | $(B)
+	$(CXX) $(CXXFLAGS) $(INC) $(ENGINE) tools/custom_check.cpp -o $@
 
 $(B)/render_video: $(ENGINE) tools/render_video.cpp $(HEADERS) | $(B)
 	$(CXX) $(CXXFLAGS) $(INC) $(ENGINE) tools/render_video.cpp -o $@

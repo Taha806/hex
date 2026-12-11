@@ -5,12 +5,16 @@
 // pick out, or to grep for if you're driving it from a script.
 //
 //     help                   -> the list of commands
+//     hello                  -> @hex hello <protocol> <settings count> Hex  (protocol 3: Hex packs, with seek)
 //     get                    -> @hex p <key> <value>  for every setting, then  @hex end
 //     set <key> <value>      -> @hex ok <key> <value>  (the value it actually took: some get clamped)
 //     state                  -> @hex state mood=... asleep=... battery=...  (what he's up to)
 //     roll                   -> brand-new random eyes, same as double-pressing BOOT
 //     battery                -> shows the battery, same as pressing PWR
 //     mute 1 / mute 0        -> sound off / back on
+//     near <id>, friend <message>   -> another Hex on the computer (unplugged, friends meet over Bluetooth: radio.h)
+//     pack ... / play <clip> [from s] / seek <clip> <s> / stop / hold <pose>|off / trigger <kind> [detail]
+//                            -> the owner's own animations, sent by the Hex Customiser (see pack.h)
 //
 // The setting keys are the ones in core/src/pet_params.h, e.g. `set layout.spacing 0.9`. Colours
 // are plain 0xRRGGBB numbers written in decimal (`set eye.color 16744448` is orange). Anything you
@@ -18,7 +22,7 @@
 // saved with his look; everything else (personality, senses, sound) is saved separately and is
 // kept through a factory reset, because those are your choices rather than part of the pet.
 //
-// The port itself is read in wallclock.c, which hands every line to console_parse() first. The
+// The port itself is read in wallclock.c, which hands every line to pack_line() and then link_parse() first. The
 // clock commands (`time ...`, `timer ...`) and `boot` and `wifi setup` are handled there, and their
 // answers go to the log rather than starting with "@hex ".
 #pragma once
@@ -27,7 +31,8 @@
 
 #include "pet.h"
 
-typedef enum { LINK_HELLO, LINK_GET, LINK_SET, LINK_STATE, LINK_ROLL, LINK_MUTE, LINK_NEAR, LINK_FRIEND, LINK_BATTERY } link_kind_t;
+typedef enum { LINK_HELLO, LINK_GET, LINK_SET, LINK_STATE, LINK_ROLL, LINK_MUTE, LINK_NEAR, LINK_FRIEND, LINK_BATTERY,
+              LINK_PACK, LINK_PLAY, LINK_STOP, LINK_HOLD, LINK_TRIGGER, LINK_SEEK } link_kind_t;
 
 typedef struct {
     link_kind_t kind;

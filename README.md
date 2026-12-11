@@ -17,8 +17,10 @@ core/       the engine: behaviour, physics, drawing. Plain C++17, no OS or hardw
   src/pet.cpp          almost everything: moods, idle behaviour, springs, eye shapes, rendering
   src/pet_params.h     every tweakable setting, in one table
   src/pet_presets.cpp  the built-in looks and the random "roll" for new eyes
+  src/pet_custom.cpp   Hex packs: your own animations, idles and reactions, loaded at run time
 firmware/   the ESP-IDF app for the board: display, touch, motion sensor, mics, speaker,
             battery, Wi-Fi clock sync, flash storage and a USB serial console
+customiser/ Hex Customiser, a desktop app (Tauri) to change his settings and animate him over USB
 tools/      tests and renderers that run on your computer, using the same engine
 scripts/    flashing, setting the clock over USB, and two generators
 docs/       how it works, and how to change it
@@ -134,6 +136,11 @@ With the board plugged in, open a serial monitor (`idf.py monitor` is fine) and 
 can read and change every setting live (`get`, `set eye.color 16744448`), see what he's up to
 (`state`), roll new eyes, start a timer and so on. Changes are saved. Details are in
 `firmware/main/link.h`.
+
+Or use **Hex Customiser** (`customiser/`, see its README): every setting with a live preview of his
+eyes, and an Animate studio for making your own poses, animations, idles and reactions. Those are
+sent to him as a small "Hex pack" and kept in their own flash partition, so a factory reset leaves
+them alone.
 
 ## PC tools
 

@@ -53,6 +53,7 @@
 #include "look.h"
 #include "power.h"
 #include "link.h"
+#include "pack.h"
 #include "radio.h"
 #include "store.h"
 #include "senses.h"
@@ -473,6 +474,7 @@ static void pet_task(void* arg) {
     pet_set_silent(pet, 1);  // no-audio build: no sounds (and "be quiet" has nothing to quiet)
 #endif
     look_power_on(pet);  // first boot: the eye reveal picks its eyes; later: the little Saturn, wearing them
+    pack_boot(pet);        // the owner's own animations (pack.h), from their flash partition
     wallclock_start(pet);  // the time, the clock format, a timer it was running; clock syncs over USB
     wifi_time_start();     // ...and over Wi-Fi, once a network's been set up
     radio_start(pet_friend_id(pet));  // Bluetooth: Macs nearby with Hex open find him, and they play

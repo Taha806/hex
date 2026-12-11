@@ -1,0 +1,10 @@
+<!doctype html>
+<!-- The customiser in a browser, with the native side and a Hex faked (dev/mock.js). Serve customiser/ and open dev/index.html. -->
+<html lang="en"><head><meta charset="utf-8" /><base href="../src/" /><title>Hex Customiser (browser)</title>
+<link rel="stylesheet" href="customise.css" /><link rel="stylesheet" href="customiser.css" /><link rel="stylesheet" href="animate/animate.css" /><script src="theme.js"></script><script src="../dev/mock.js"></script></head>
+<body><script type="module">
+  const doc = new DOMParser().parseFromString(await (await fetch('index.html')).text(), 'text/html');
+  doc.querySelectorAll('script').forEach((s) => s.remove());
+  document.body.innerHTML = doc.body.innerHTML;
+  await import('./app.js');
+</script></body></html>

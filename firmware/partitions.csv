@@ -1,7 +1,9 @@
 # The app, and the speech model for voice commands (ESP-SR: srmodels.bin, flashed with the app).
 # nvs stays where the stock table had it, so saved settings and Wi-Fi survive the change.
+# user: the owner's own animations from the Hex Customiser (main/pack.h); a factory reset leaves it alone.
 # Name,   Type, SubType, Offset,   Size
 nvs,      data, nvs,     0x9000,   0x6000,
 phy_init, data, phy,     0xf000,   0x1000,
 factory,  app,  factory, 0x10000,  0x300000,
 model,    data, spiffs,  0x310000, 0x600000,
+user,     data, 0x40,    0x910000, 0x40000,

@@ -200,6 +200,7 @@ often and some are genuinely rare. The generated palettes in `pet_palettes.inc` 
 | `charge.c/h` | battery logging and gentle overnight charging |
 | `wallclock.c/h` | the RTC and time zone, the timer, and reading lines from the USB serial port |
 | `link.c/h` | the serial commands (`get`, `set`, `state`, ...) |
+| `pack.c/h` | Hex packs from the customiser: receiving them over USB, saving them to the `user` partition, loading them at boot |
 | `radio.c/h` | Bluetooth, so a board and a Mac's Hex can find each other as friends |
 | `wifi_time.c/h` | Wi-Fi setup with the QR code, the daily time sync, and the weather |
 | `store.c/h` | everything saved to flash (NVS) |

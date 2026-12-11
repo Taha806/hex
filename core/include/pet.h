@@ -680,6 +680,26 @@ void pet_preset_values(int index, float* out_values);
  * tuning survive. The same seed always gives the same look. */
 void pet_roll(uint32_t seed, float* io_values, pet_roll_t* out);
 
+/* ---- Hex packs: the owner's own poses, animations, idles and reactions (made in the customiser's Animate
+ * studio; the format is in core/src/pet_custom.h). */
+int pet_custom_load(pet_t* pet, const uint8_t* bytes, size_t len); /* 1 loaded, 0 refused (len 0: back to how he came) */
+int pet_custom_play(pet_t* pet, int clip);                          /* 1 if it started */
+int pet_custom_play_from(pet_t* pet, int clip, float from);         /* ...from `from` seconds in */
+int pet_custom_seek(pet_t* pet, int clip, float at);               /* paused `at` seconds in, as playing shows it there
+                                                                       (its actions too); still until stop, hold or play */
+void pet_custom_stop(pet_t* pet);
+int pet_custom_playing(pet_t* pet);                                 /* the clip playing, or -1 */
+void pet_custom_hold(pet_t* pet, const float* pose);                /* hold a pose still: 48 floats (left eye's 24
+                                                                       channels, then the right's); NULL lets go */
+int pet_custom_trigger(pet_t* pet, int trigger, int detail);        /* as if it happened (trying reactions out) */
+/* His own animations, for the studio to show and copy: ids 0..pet_story_count()-1 (some unused: NULL name). */
+int pet_story_count(void);
+const char* pet_story_name(int id);                                 /* "group|name", or NULL */
+int pet_story_keys(int id, float* out, int max);                    /* keys as 7 floats: at, face, speed, act, a, b, c */
+int pet_face_total(void);                                           /* every face, the 21 public ones first */
+const char* pet_face_name(int face);
+void pet_face_pose(int face, float* out);                           /* 48 floats, as pet_custom_hold (as he came) */
+
 #ifdef __cplusplus
 }
 #endif

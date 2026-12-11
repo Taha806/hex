@@ -20,6 +20,7 @@
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include "link.h"
+#include "pack.h"
 #include "store.h"
 #include "wifi_time.h"
 
@@ -119,6 +120,17 @@ void wallclock_init(i2c_master_bus_handle_t bus) {
 
 static void parse_line(char* s) {
     while (*s == ' ') s++;
+    {  // Hex packs arriving (pack.h): the data lines never go through the queue
+        bool ready;
+        if (pack_line(s, &ready)) {
+            if (ready) {
+                clock_cmd_t c = {.is_link = true, .h24 = -1};
+                c.link.kind = LINK_PACK;
+                xQueueSend(s_cmds, &c, pdMS_TO_TICKS(50));
+            }
+            return;
+        }
+    }
     {  // the Studio's commands (link.h)
         clock_cmd_t c = {.is_link = true, .h24 = -1};
         if (link_parse(s, &c.link)) {
