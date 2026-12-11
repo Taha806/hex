@@ -8,7 +8,9 @@
   },
   "app": {
     "withGlobalTauri": true,
-    "security": { "csp": null },
+    "security": {
+      "csp": null
+    },
     "windows": [
       {
         "label": "main",
@@ -24,7 +26,13 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["app", "dmg", "nsis", "appimage", "deb"],
+    "targets": [
+      "app",
+      "dmg",
+      "nsis",
+      "appimage",
+      "deb"
+    ],
     "category": "Utility",
     "shortDescription": "Customise your Hex desk pet over USB",
     "license": "GPL-3.0-or-later",
@@ -35,6 +43,17 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "macOS": { "minimumSystemVersion": "11.0" }
+    "macOS": {
+      "minimumSystemVersion": "11.0"
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDNGNENFMTIzQUU2MjM4NEMKUldSTU9HS3VJK0ZNUHpKcFBFSUFreHJxaVUwS0RQaWtzNFhIbXJVMWoyazVjNFRFWnJiNGtZVzYK",
+      "endpoints": [
+        "https://github.com/thehexpet/hex/releases/latest/download/latest.json"
+      ]
+    }
   }
 }

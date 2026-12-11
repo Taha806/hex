@@ -45,8 +45,11 @@ npm run dev        # run it
 npm run build      # installers in src-tauri/target/release/bundle/
 ```
 
-CI (`.github/workflows/customiser.yml` at the top of the repo, from the Actions tab or a `customiser-v*` tag) builds the macOS (universal),
-Windows (NSIS) and Linux (AppImage, deb) installers. No secrets are needed.
+CI (`.github/workflows/customiser.yml` at the top of the repo) builds the macOS (universal), Windows (NSIS) and
+Linux (AppImage, deb) installers. Pushing a `customiser-v*` tag publishes them as a GitHub release with
+`latest.json`; installed copies check it at launch and offer *update to …* in the header. Updates are signed with the
+updater key: its public half is in `src-tauri/tauri.conf.json`, the private half is the `TAURI_SIGNING_PRIVATE_KEY`
+secret. Bump the version in `tauri.conf.json` and `Cargo.toml` before tagging.
 
 The page can also be worked on in a browser with a pretend Hex: serve this folder
 (`python3 -m http.server -d .`) and open `dev/index.html` (`?offline` for no Hex).

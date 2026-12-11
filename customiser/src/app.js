@@ -559,3 +559,16 @@ everyFrame((dt) => {
 
 refresh();
 await T.window.getCurrentWindow().show();
+
+// ---- updates: a newer Hex Customiser on GitHub shows as a pill in the header; a click installs it and restarts
+invoke('update_check').then((v) => {
+  if (!v) return;
+  const b = $('#update');
+  b.textContent = `update to ${v}`;
+  b.hidden = false;
+  b.onclick = () => {
+    b.disabled = true;
+    b.textContent = 'updating…';
+    invoke('update_install').catch((e) => { b.disabled = false; b.textContent = 'update failed, try again'; report(e); });
+  };
+}).catch(() => {}); // (offline, or a dev build: no updates)

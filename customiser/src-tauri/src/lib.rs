@@ -299,12 +299,33 @@ fn log(text: String) {
     eprintln!("[page] {text}");
 }
 
+/// Updates: a newer release on GitHub (checked at launch), signed with the project's updater key
+/// (tauri.conf.json's pubkey). The page offers it; nothing installs without a click.
+#[tauri::command]
+async fn update_check(app: AppHandle) -> Result<Option<String>, String> {
+    use tauri_plugin_updater::UpdaterExt;
+    let found = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())?;
+    Ok(found.map(|u| u.version))
+}
+
+/// Download and install the update, then start again as the new version.
+#[tauri::command]
+async fn update_install(app: AppHandle) -> Result<(), String> {
+    use tauri_plugin_updater::UpdaterExt;
+    let Some(update) = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())? else {
+        return Ok(());
+    };
+    update.download_and_install(|_, _| {}, || {}).await.map_err(|e| e.to_string())?;
+    app.restart();
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let link: Shared = Arc::new(Link::default());
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(link.clone())
-        .invoke_handler(tauri::generate_handler![link_status, link_send, local_clock, log, save_download])
+        .invoke_handler(tauri::generate_handler![link_status, link_send, local_clock, log, save_download, update_check, update_install])
         .setup(move |app| {
             let handle = app.handle().clone();
             thread::spawn(move || run_link(handle, link));
