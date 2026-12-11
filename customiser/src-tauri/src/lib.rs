@@ -359,7 +359,8 @@ mod tests {
         let a = save_download("my-hex.hexpack".into(), "one".into()).unwrap();
         let b = save_download("my-hex.hexpack".into(), "two".into()).unwrap();
         assert_ne!(a, b);
-        assert!(a.ends_with("Downloads/my-hex.hexpack") && b.ends_with("my-hex 2.hexpack"));
+        let (a, b) = (std::path::Path::new(&a), std::path::Path::new(&b));  // (as paths: Windows uses backslashes)
+        assert!(a.ends_with(std::path::Path::new("Downloads").join("my-hex.hexpack")) && b.ends_with("my-hex 2.hexpack"));
         assert_eq!(std::fs::read_to_string(&b).unwrap(), "two");
         let _ = std::fs::remove_dir_all(&home);
     }
