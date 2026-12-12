@@ -299,8 +299,8 @@ fn log(text: String) {
     eprintln!("[page] {text}");
 }
 
-/// Updates: a newer release on GitHub (checked at launch), signed with the project's updater key
-/// (tauri.conf.json's pubkey). The page offers it; nothing installs without a click.
+/// Updates: a newer release on GitHub, signed with the project's updater key (tauri.conf.json's pubkey). The page
+/// asks at launch and every 4 hours; it offers the update, and installs it itself once the app is left alone.
 #[tauri::command]
 async fn update_check(app: AppHandle) -> Result<Option<String>, String> {
     use tauri_plugin_updater::UpdaterExt;

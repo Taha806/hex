@@ -32,6 +32,8 @@
       if (cmd === 'link_send') { window.__mockSent.push(a.line); reply(a.line); return; }
       if (cmd === 'local_clock') return { tz: null, h24: null };
       if (cmd === 'log') return console.error(a.text);
+      if (cmd === 'update_check') return new URLSearchParams(location.search).get('update');  // (?update=0.9.9: a newer one)
+      if (cmd === 'update_install') { window.__mockInstalled = (window.__mockInstalled || 0) + 1; return; }
       if (cmd === 'save_download') { window.__mockSaved = a; return `/Users/you/Downloads/${a.name}`; }
     } },
     event: { listen: async (n, f) => { (handlers[n] ||= []).push(f); return () => {}; } },

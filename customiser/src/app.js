@@ -560,15 +560,30 @@ everyFrame((dt) => {
 refresh();
 await T.window.getCurrentWindow().show();
 
-// ---- updates: a newer Hex Customiser on GitHub shows as a pill in the header; a click installs it and restarts
-invoke('update_check').then((v) => {
-  if (!v) return;
+// ---- updates: a newer Hex Customiser on GitHub (signed with the project's updater key). It looks at launch and every
+// 4 hours. A newer one shows as a pill in the header (a click installs it now), and it installs by itself once the
+// app has been left alone for 2 minutes, so it never restarts under your hands. (The studio saves every edit as it
+// goes, so nothing is lost.) Installing restarts it as the new version.
+{
   const b = $('#update');
-  b.textContent = `update to ${v}`;
-  b.hidden = false;
-  b.onclick = () => {
+  const EVERY = 4 * 60 * 60 * 1000, QUIET = 2 * 60 * 1000;
+  let found = null, installing = false, lastTouch = Date.now();
+  for (const ev of ['pointerdown', 'pointermove', 'keydown', 'wheel']) addEventListener(ev, () => { lastTouch = Date.now(); }, { passive: true, capture: true });
+  const install = () => {
+    if (installing) return;
+    installing = true;
     b.disabled = true;
     b.textContent = 'updating…';
-    invoke('update_install').catch((e) => { b.disabled = false; b.textContent = 'update failed, try again'; report(e); });
+    invoke('update_install').catch((e) => { installing = false; b.disabled = false; b.textContent = 'update failed, try again'; report(e); });
   };
-}).catch(() => {}); // (offline, or a dev build: no updates)
+  b.onclick = install;
+  const check = () => invoke('update_check').then((v) => {
+    if (!v || installing) return;
+    found = v;
+    b.textContent = `update to ${v}`;
+    b.hidden = false;
+  }).catch(() => {}); // (offline, or a dev build: no updates)
+  check();
+  setInterval(check, EVERY);
+  setInterval(() => { if (found && !installing && Date.now() - lastTouch > QUIET) install(); }, 15 * 1000);
+}
