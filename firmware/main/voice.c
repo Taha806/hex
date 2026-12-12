@@ -2,6 +2,7 @@
 // then deletes itself, and listen_task sleeps until voice_begin() wakes it, then pulls audio from a
 // stream buffer (filled by the mic task through voice_feed) and runs the model on it until it hears
 // a phrase or the finger comes up.
+#include <math.h>
 #include "voice.h"
 
 #include <stdio.h>
@@ -47,9 +48,39 @@ static volatile int s_result = -2;  // -2 nothing new, -1 over and heard nothing
 bool voice_ready(void) { return s_ready; }
 bool voice_wants_audio(void) { return s_on; }
 
+// The mics go to the recogniser levelled, as Espressif's own front end does: the hum and rumble filtered off,
+// then an automatic gain that brings a soft or far-off voice up to a steady level (and a loud close one
+// down, never clipped). Without it a quiet voice reaches the model a few percent of full scale and is missed.
+static float s_hp_x, s_hp_y, s_env, s_gain = 4.f;
+static int s_peak_in, s_clipped, s_fed;
+static float s_gain_sum;
+#define AGC_TARGET 9000.f  // (the speech peaks it aims for, of 32767)
+#define AGC_MAX 24.f       // (+28 dB at most: more just lifts the room's hiss)
 void voice_feed(const int16_t* samples, int n) {
     if (!s_on || !s_sb) return;
-    xStreamBufferSend(s_sb, samples, (size_t)n * sizeof(int16_t), 0);  // if it's full the model is behind: drop them
+    static int16_t out[512];
+    if (n > 512) n = 512;
+    for (int i = 0; i < n; i++) {
+        const int a = samples[i] < 0 ? -samples[i] : samples[i];
+        if (a > s_peak_in) s_peak_in = a;
+        if (a >= 32000) s_clipped++;
+        // ~70 Hz high-pass: hum, desk knocks, the DC the codec leaves
+        const float x = (float)samples[i];
+        s_hp_y = 0.973f * (s_hp_y + x - s_hp_x);
+        s_hp_x = x;
+        // envelope: quick to rise (a word starts), slow to fall (between words it doesn't pump up the hiss)
+        const float ax = fabsf(s_hp_y);
+        s_env += (ax - s_env) * (ax > s_env ? 0.02f : 0.0004f);
+        // gain toward the target, never above AGC_MAX, and only for something louder than the room's hiss
+        const float want = s_env > 60.f ? fminf(AGC_TARGET / (s_env * 2.2f), AGC_MAX) : s_gain;
+        s_gain += (want - s_gain) * (want < s_gain ? 0.01f : 0.0005f);  // (down fast, up slowly)
+        float y = s_hp_y * s_gain;
+        if (y > 30000.f || y < -30000.f) y = 30000.f * tanhf(y / 30000.f);  // (a soft limit: never a hard clip)
+        out[i] = (int16_t)y;
+        s_gain_sum += s_gain;
+    }
+    s_fed += n;
+    xStreamBufferSend(s_sb, out, (size_t)n * sizeof(int16_t), 0);  // if it's full the model is behind: drop them
 }
 
 void voice_begin(void) {
@@ -58,6 +89,8 @@ void voice_begin(void) {
         return;
     }
     xStreamBufferReset(s_sb);
+    s_peak_in = s_clipped = s_fed = 0;
+    s_gain_sum = 0.f;
     s_result = -2;
     s_released = false;
     s_on = true;
@@ -246,6 +279,8 @@ static void listen_task(void* arg) {
         // How well it kept up: each chunk is 32 ms of sound, so it needs to take less than that.
         ESP_LOGI(TAG, "%d chunks, %.1f ms each to make out (of %.0f ms)", chunks, chunks ? busy / 1000.0 / chunks : 0.0,
                  s_chunk / 16.0);
+        ESP_LOGI(TAG, "mic: loudest %d of 32767 (%.0f%%), %d clipped, levelled x%.1f on average", s_peak_in,
+                 100.0 * s_peak_in / 32767.0, s_clipped, s_fed ? s_gain_sum / s_fed : 0.0);
         // If the finger is still down, wait for it to come up before reporting.
         while (!s_released && esp_timer_get_time() - t0 < 15000000) vTaskDelay(pdMS_TO_TICKS(20));
         finish(result);

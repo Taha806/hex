@@ -6,8 +6,8 @@ does) and what it means to the engine (pet_heard).
 The model's own spelling of typed phrases gets some words wrong (it missed "five minutes" though it heard
 every sound), so the sounds are worked out here and built in.
 
-    python3 -m venv /tmp/g2p && /tmp/g2p/bin/pip install g2p_en
-    /tmp/g2p/bin/python scripts/voice_phrases.py
+    python3 -m venv ~/.venvs/hex-g2p && ~/.venvs/hex-g2p/bin/pip install g2p_en
+    ~/.venvs/hex-g2p/bin/python scripts/voice_phrases.py
 """
 import os
 
@@ -28,59 +28,66 @@ WORDS = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "sev
          60: "sixty", 90: "ninety"}
 
 
-# Focus sessions, the alarm clock, reminders: spelled by hand (from the words above), with what they mean
-HAND = [
-    ("focus", "FbKkZ", "focus"),  # (how it often hears "focus" on its own)
-    ("my alarms", "Mi cLnRMZ", "my alarms"),
-    ("show my alarms", "sb Mi cLnRMZ", "show my alarms"),
-    ("set a timer", "SfT c TiMk", "set a timer"),
-    ("start a timer", "STnRT c TiMk", "start a timer"),
-    ("set an alarm", "SfT aN cLnRM", "set an alarm"),
-    ("wake me up", "WdK Mm cP", "wake me up"),
-    ("remind me", "RmMiND Mm", "remind me"),
-    ("set a reminder", "SfT c RmMiNDk", "set a reminder"),
-    ("focus", "FbKcS", "focus"),
-    ("lets focus", "LfTS FbKcS", "focus"),
-    ("start a focus session", "STnRT c FbKcS SfscN", "focus"),
-    ("focus for fifteen minutes", "FbKcS FeR FgFTmN MgNcTS", "focus for 15 minutes"),
-    ("focus for thirty minutes", "FbKcS FeR vkTm MgNcTS", "focus for 30 minutes"),
-    ("focus for forty five minutes", "FbKcS FeR FeRTm FiV MgNcTS", "focus for 45 minutes"),
-    ("focus for fifty minutes", "FbKcS FeR FgFTm MgNcTS", "focus for 50 minutes"),
-    ("focus for an hour", "FbKcS FeR aN tk", "focus for 1 hour"),
-    ("stop focusing", "STnP FbKcSgl", "stop focusing"),
-    ("take a break", "TdK c BRdK", "take a break"),
-    ("wake me up at five", "WdK Mm cP aT FiV", "wake me up at 5:00 am"),
-    ("set an alarm for five", "SfT aN cLnRM FeR FiV", "set an alarm for 5:00"),
-    ("wake me up at five thirty", "WdK Mm cP aT FiV vkTm", "wake me up at 5:30 am"),
-    ("set an alarm for five thirty", "SfT aN cLnRM FeR FiV vkTm", "set an alarm for 5:30"),
-    ("wake me up at six", "WdK Mm cP aT SgKS", "wake me up at 6:00 am"),
-    ("set an alarm for six", "SfT aN cLnRM FeR SgKS", "set an alarm for 6:00"),
-    ("wake me up at six thirty", "WdK Mm cP aT SgKS vkTm", "wake me up at 6:30 am"),
-    ("set an alarm for six thirty", "SfT aN cLnRM FeR SgKS vkTm", "set an alarm for 6:30"),
-    ("wake me up at seven", "WdK Mm cP aT SfVcN", "wake me up at 7:00 am"),
-    ("set an alarm for seven", "SfT aN cLnRM FeR SfVcN", "set an alarm for 7:00"),
-    ("wake me up at seven thirty", "WdK Mm cP aT SfVcN vkTm", "wake me up at 7:30 am"),
-    ("set an alarm for seven thirty", "SfT aN cLnRM FeR SfVcN vkTm", "set an alarm for 7:30"),
-    ("wake me up at eight", "WdK Mm cP aT dT", "wake me up at 8:00 am"),
-    ("set an alarm for eight", "SfT aN cLnRM FeR dT", "set an alarm for 8:00"),
-    ("wake me up at eight thirty", "WdK Mm cP aT dT vkTm", "wake me up at 8:30 am"),
-    ("set an alarm for eight thirty", "SfT aN cLnRM FeR dT vkTm", "set an alarm for 8:30"),
-    ("wake me up at nine", "WdK Mm cP aT NiN", "wake me up at 9:00 am"),
-    ("set an alarm for nine", "SfT aN cLnRM FeR NiN", "set an alarm for 9:00"),
-    ("wake me up at nine thirty", "WdK Mm cP aT NiN vkTm", "wake me up at 9:30 am"),
-    ("set an alarm for nine thirty", "SfT aN cLnRM FeR NiN vkTm", "set an alarm for 9:30"),
-    ("cancel the alarm", "KaNScL jc cLnRM", "cancel the alarm"),
-    ("turn off the alarm", "TkN eF jc cLnRM", "turn off the alarm"),
-    ("stop the alarm", "STnP jc cLnRM", "stop the alarm"),
-    ("snooze", "SNoZ", "snooze"),
-    ("when is my alarm", "WfN gZ Mi cLnRM", "when is my alarm"),
-    ("remind me in five minutes", "RmMiND Mm gN FiV MgNcTS", "remind me in 5 minutes"),
-    ("remind me in ten minutes", "RmMiND Mm gN TfN MgNcTS", "remind me in 10 minutes"),
-    ("remind me in fifteen minutes", "RmMiND Mm gN FgFTmN MgNcTS", "remind me in 15 minutes"),
-    ("remind me in twenty minutes", "RmMiND Mm gN TWfNTm MgNcTS", "remind me in 20 minutes"),
-    ("remind me in thirty minutes", "RmMiND Mm gN vkTm MgNcTS", "remind me in 30 minutes"),
-    ("remind me in an hour", "RmMiND Mm gN aN tk", "remind me in 1 hour"),
-    ("cancel the reminder", "KaNScL jc RmMiNDk", "cancel the reminder"),
+# Focus sessions, the alarm clock, reminders: spelled by g2p like the rest, with what they mean
+SPOKEN = [
+    ("my alarms", "my alarms"),
+    ("show my alarms", "show my alarms"),
+    ("set a timer", "set a timer"),
+    ("start a timer", "start a timer"),
+    ("set an alarm", "set an alarm"),
+    ("wake me up", "wake me up"),
+    ("remind me", "remind me"),
+    ("set a reminder", "set a reminder"),
+    ("focus", "focus"),
+    ("lets focus", "focus"),
+    ("start a focus session", "focus"),
+    ("focus for fifteen minutes", "focus for 15 minutes"),
+    ("focus for thirty minutes", "focus for 30 minutes"),
+    ("focus for forty five minutes", "focus for 45 minutes"),
+    ("focus for fifty minutes", "focus for 50 minutes"),
+    ("focus for an hour", "focus for 1 hour"),
+    ("stop focusing", "stop focusing"),
+    ("take a break", "take a break"),
+    ("wake me up at five", "wake me up at 5:00 am"),
+    ("set an alarm for five", "set an alarm for 5:00"),
+    ("wake me up at five thirty", "wake me up at 5:30 am"),
+    ("set an alarm for five thirty", "set an alarm for 5:30"),
+    ("wake me up at six", "wake me up at 6:00 am"),
+    ("set an alarm for six", "set an alarm for 6:00"),
+    ("wake me up at six thirty", "wake me up at 6:30 am"),
+    ("set an alarm for six thirty", "set an alarm for 6:30"),
+    ("wake me up at seven", "wake me up at 7:00 am"),
+    ("set an alarm for seven", "set an alarm for 7:00"),
+    ("wake me up at seven thirty", "wake me up at 7:30 am"),
+    ("set an alarm for seven thirty", "set an alarm for 7:30"),
+    ("wake me up at eight", "wake me up at 8:00 am"),
+    ("set an alarm for eight", "set an alarm for 8:00"),
+    ("wake me up at eight thirty", "wake me up at 8:30 am"),
+    ("set an alarm for eight thirty", "set an alarm for 8:30"),
+    ("wake me up at nine", "wake me up at 9:00 am"),
+    ("set an alarm for nine", "set an alarm for 9:00"),
+    ("wake me up at nine thirty", "wake me up at 9:30 am"),
+    ("set an alarm for nine thirty", "set an alarm for 9:30"),
+    ("cancel the alarm", "cancel the alarm"),
+    ("turn off the alarm", "turn off the alarm"),
+    ("stop the alarm", "stop the alarm"),
+    ("snooze", "snooze"),
+    ("when is my alarm", "when is my alarm"),
+    ("remind me in five minutes", "remind me in 5 minutes"),
+    ("remind me in ten minutes", "remind me in 10 minutes"),
+    ("remind me in fifteen minutes", "remind me in 15 minutes"),
+    ("remind me in twenty minutes", "remind me in 20 minutes"),
+    ("remind me in thirty minutes", "remind me in 30 minutes"),
+    ("remind me in an hour", "remind me in 1 hour"),
+    ("cancel the reminder", "cancel the reminder"),
+]
+
+# How the board actually heard some of them (from its logs): taken as well, so a near miss of a common one
+# still lands. (sounds, meaning)
+HEARD = [
+    ("focus", "FbKkZ", "focus"),
+    ("my alarms", "MicnRMZ", "my alarms"),
+    ("set a timer", "fT c TiMk", "set a timer"),
 ]
 
 
@@ -95,6 +102,9 @@ def phrases():
     for s in (10, 15, 20, 30, 45, 90):
         means = f"set a timer for {s} seconds"
         out += [(f"set a timer for {WORDS[s]} seconds", means), (f"{WORDS[s]} second timer", means)]
+    for m in (1, 2, 3, 5, 10, 15, 20, 30):  # (said without the "set a")
+        unit = "minute" if m == 1 else "minutes"
+        out.append((f"timer for {WORDS[m]} {unit}", f"set a timer for {m} {unit}"))
     out += [("set a timer for an hour", "set a timer for 1 hour"), ("set a timer for one hour", "set a timer for 1 hour"),
             ("one hour timer", "set a timer for 1 hour"), ("set a timer for two hours", "set a timer for 2 hours"),
             ("set a timer for an hour and a half", None), ("set a timer for half an hour", None)]
@@ -115,7 +125,10 @@ def main():
     for say, means in phrases():
         sounds = "".join(ALPHABET[c] for c in g2p(say) if c in ALPHABET)
         rows.append((say, sounds, means or say))
-    rows += HAND
+    for say, means in SPOKEN:
+        sounds = "".join(ALPHABET[c] for c in g2p(say) if c in ALPHABET)
+        rows.append((say, sounds, means))
+    rows += HEARD
     path = os.path.join(os.path.dirname(__file__), "..", "firmware", "main", "voice_phrases.h")
     with open(path, "w") as f:
         f.write("// What the board listens for: the phrase, its sounds for the speech model, what it means to\n")

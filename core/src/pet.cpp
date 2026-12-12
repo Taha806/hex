@@ -59,7 +59,6 @@
 #include "pet_params.h"
 #include "pet_ascii.h"
 #include "pet_raster.h"
-#include "pet_voice.h"
 
 using namespace dp;
 
@@ -1447,78 +1446,6 @@ enum SoundKind {
     SND_HELLO, SND_GIGGLE, SND_YAWN, SND_EEP, SND_HMPH, SND_DONE,  // his voice: hello, a giggle, a yawn, eep!, hmph, hooray
     SND_N
 };
-
-// His voice ("Warm", pet_voice.h): each sound as notes. The click and the fireworks aren't him, so they keep
-// their own synthesis (legacy, in renderAudio). Gains: every sound about as loud as the others.
-inline bool warmSound(int k) { return k != SND_CLICK && k != SND_WHISTLE && k != SND_BANG && k != SND_CRACKLE; }
-const hexvoice::Sound* warmSounds() {
-    using namespace hexvoice;
-    static Sound S[SND_N];
-    static bool built = false;
-    if (built) return S;
-    built = true;
-    // the dial's detents (and every other tick): a tiny, dry pip; [1], lower and firmer (every 5, the hour)
-    S[SND_TICK].add(note(0.f, 0.03f, 0.35f).pitch(kC6).env(0.001f, 0.7f, 0.02f).still().bright(10.f, 4.f).air(0.f).shape(0.2f));
-    S[SND_TICK].add(note(0.f, 0.03f, 0.75f).pitch(kG5).env(0.001f, 0.7f, 0.02f).still().bright(10.f, 4.f).air(0.f).shape(0.2f));
-    S[SND_TICK].wet = 0.f;
-    S[SND_BEEP].add(note(0.f, 0.09f).pitch(kA5).env(0.004f, 0.7f, 0.03f).still().air(0.f));  // a countdown's pip
-    S[SND_BEEP].wet = 0.05f;
-    // a timer set: up the chord
-    S[SND_SET].add(note(0.f, 0.12f).pitch(kC5).still());
-    S[SND_SET].add(note(0.1f, 0.12f).pitch(kE5).still());
-    S[SND_SET].add(note(0.2f, 0.35f).pitch(kG5).vib(5.f, 0.008f, 0.15f));
-    // the alarm (one phrase; it's played again and again)
-    S[SND_CHIME].add(note(0.f, 0.12f).pitch(kE5).still());
-    S[SND_CHIME].add(note(0.14f, 0.12f).pitch(kG5).still());
-    S[SND_CHIME].add(note(0.28f, 0.2f).pitch(kC6).still());
-    // perking up: one note, scooping in
-    S[SND_BOOP].add(note(0.f, 0.13f).path({0.f, kG5 * 0.94f, 0.06f, kG5}).env(0.008f, 0.7f, 0.05f).still());
-    // got it: "mm-hm", a note and a fall to the root
-    S[SND_MMHM].add(note(0.f, 0.1f).pitch(kE5).env(0.012f, 0.7f, 0.04f).still());
-    S[SND_MMHM].add(note(0.12f, 0.2f).path({0.f, kG5, 0.05f, kG5, 0.2f, kC5 * 1.12f}));
-    // huh?: low and level, then a tip up at the end (a question)
-    S[SND_HUH].add(note(0.f, 0.44f).path({0.f, kD5, 0.26f, kD5, 0.4f, kG5, 0.44f, kG5}).env(0.04f, 0.85f, 0.08f)
-                       .vib(5.f, 0.012f, 0.1f).shape(0.55f).bright(3.f, 2.f).air(0.05f));
-    // a glint (a wink): a tiny high two-note pip
-    S[SND_TING].add(note(0.f, 0.06f, 0.6f).pitch(kE6).env(0.003f, 0.7f, 0.03f).still().air(0.f));
-    S[SND_TING].add(note(0.045f, 0.08f, 0.5f).pitch(kG6).env(0.003f, 0.7f, 0.04f).still().air(0.f));
-    S[SND_TING].wet = 0.1f;
-    // hello: the tune of "hi-ya!": a puff of breath (the h), "hi" lifting and holding, "ya" a step lower,
-    // scooping in (the y) and falling away
-    {
-        Note puff = note(0.f, 0.05f).env(0.002f, 0.7f, 0.02f).still().air(0.35f);
-        puff.tone = false;
-        S[SND_HELLO].add(puff);
-    }
-    S[SND_HELLO].add(note(0.015f, 0.16f).path({0.f, kD5 * 0.985f, 0.06f, kD5 * 1.02f, 0.16f, kD5}).env(0.02f, 0.7f, 0.04f)
-                         .still().air(0.f).bright(6.f, 3.f));
-    S[SND_HELLO].add(note(0.215f, 0.24f).path({0.f, kA4 * 0.92f, 0.03f, kA4, 0.12f, kA4, 0.24f, kA4 * 0.94f})
-                         .env(0.01f, 0.8f, 0.09f).vib(5.5f, 0.008f, 0.12f).air(0.f).bright(6.f, 2.5f));
-    // a giggle: a quick tumble down the scale
-    {
-        const float f[5] = {kE6, kD6, kC6, kA5, kG5};
-        for (int i = 0; i < 5; i++)
-            S[SND_GIGGLE].add(note(0.07f * (float)i, i < 4 ? 0.0595f : 0.14f, i < 4 ? 0.9f : 1.f).pitch(f[i]).env(0.004f, 0.6f, 0.03f).still());
-    }
-    // a yawn: up, and a long slow sink
-    S[SND_YAWN].add(note(0.f, 1.2f).path({0.f, kE5, 0.25f, kG5, 0.8f, kD5, 1.2f, kA4}).env(0.12f, 0.9f, 0.35f)
-                        .vib(4.5f, 0.018f, 0.3f).bright(4.f, 2.f).air(0.06f));
-    // eep! (a real bang): a quick jump up
-    S[SND_EEP].add(note(0.f, 0.14f).path({0.f, kC6, 0.05f, kG6, 0.14f, kE6}).env(0.003f, 0.7f, 0.05f).still());
-    // hmph (cross with you): a drop, breathy and dull
-    S[SND_HMPH].add(note(0.f, 0.2f).path({0.f, kD5, 0.2f, kG4}).env(0.008f, 0.7f, 0.06f).still().shape(0.6f).bright(5.f, 2.f).air(0.08f));
-    // a focus session done: up the chord, and a held top note
-    S[SND_DONE].add(note(0.f, 0.14f).pitch(kC5).still());
-    S[SND_DONE].add(note(0.1f, 0.14f).pitch(kE5).still());
-    S[SND_DONE].add(note(0.2f, 0.14f).pitch(kG5).still());
-    S[SND_DONE].add(note(0.3f, 0.7f).path({0.f, kC6 * 0.97f, 0.08f, kC6, 0.7f, kC6}).env(0.012f, 0.8f, 0.06f).vib(5.5f, 0.014f, 0.25f));
-    S[SND_DONE].wet = 0.18f;
-    // (as loud as each other, measured; the tick and beep a touch under)
-    //                                 tick  click beep  set   chime boop  mmhm  huh   ting  (fireworks)        hello giggl yawn  eep   hmph  done
-    static const float kGain[SND_N] = {1.f, 1.f, 0.9f, 1.f, 1.05f, 1.f, 1.f, 1.1f, 1.45f, 1.f, 1.f, 1.f, 1.05f, 1.05f, 1.2f, 0.95f, 0.9f, 0.95f};
-    for (int k = 0; k < SND_N; k++) S[k].gain = kGain[k];
-    return S;
-}
 
 constexpr int N_DIGIT_PTS = 32;  // points around one morphing stroke
 constexpr int N_DIGIT_CLIP = N_DIGIT_PTS + 4;  // (cut by its window while a digit rolls)
@@ -6615,21 +6542,22 @@ struct pet {
     double selfUntil = -10.0;  // its own sounds are playing until then, so the mic hearing them doesn't startle it
     // shortest length of each sound in seconds, in SND_ order (a cue's len can make it longer)
     static constexpr float kSoundDur[SND_N] = {0.02f, 0.014f, 0.1f, 0.6f, 1.1f, 0.12f, 0.26f, 0.22f, 0.32f,
-                                               0.8f, 0.9f, 1.4f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f};  // (the legacy ones')
-    static float soundDur(int kind) {  // how long it sounds (his voice: its notes, and the room's tail)
-        return warmSound(kind) ? warmSounds()[kind].len + 0.3f : kSoundDur[kind];
-    }
-    hexvoice::NoteVoice notes[24];
-    hexvoice::Room room;
-    int roomLeft = 0;  // samples of the room's tail still to run
+                                               0.8f, 0.9f, 1.4f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f};
 
     void sound(int kind, float delay = 0.f, float amp = 1.f, float len = 0.f) {
-        if (muted || custSeeking) return;
+        if (muted || custSeeking) return;  // (scrubbing the studio's timeline: no sounds)
+        if (kind >= SND_HELLO) {  // the newer sounds aren't in this engine: "done" is the set and a ting, the rest are quiet
+            if (kind == SND_DONE) {
+                sound(SND_SET, delay, amp);
+                sound(SND_TING, delay + 0.45f, amp);
+            }
+            return;
+        }
         // focusing: it keeps quiet with you (only what you asked for, and the end, make a sound)
         if (focusing() && kind != SND_SET && kind != SND_MMHM && kind != SND_HUH && kind != SND_CHIME && kind != SND_TING &&
-            kind != SND_BEEP && kind != SND_DONE)
+            kind != SND_BEEP)
             return;
-        const float dur = std::max(soundDur(kind), len);
+        const float dur = std::max(kSoundDur[kind], len);
         selfUntil = std::max(selfUntil, t + delay + dur + 0.25f);  // 0.25 s for speaker/mic latency and the room's echo
         const uint32_t h = cueHead.load(std::memory_order_relaxed);
         if (h - cueTail.load(std::memory_order_acquire) >= 32u) return;  // ring full (audio not running?): drop it
@@ -6651,39 +6579,13 @@ struct pet {
         if (mutedA.load(std::memory_order_relaxed)) {  // muted: silence, and queued cues are thrown away rather than saved for later
             cueTail.store(cueHead.load(std::memory_order_acquire), std::memory_order_release);
             for (Voice& v : voices) v.kind = -1;
-            for (hexvoice::NoteVoice& v : notes) v.n = nullptr;
-            room.clear();
-            roomLeft = 0;
             std::memset(out, 0, sizeof(int16_t) * (size_t)frames);
             return 0;
         }
-        room.setRate(rate);
-        const float dt = 1.f / (float)rate;
-        // pick up new cues
+        // pick up new cues; if all 12 voices are busy the first one gets stolen
         for (uint32_t tl = cueTail.load(std::memory_order_relaxed); tl != cueHead.load(std::memory_order_acquire);
              tl = cueTail.load(std::memory_order_relaxed)) {
             const SoundCue c = cues[tl % 32u];
-            if (warmSound(c.kind)) {  // his voice: a playing note for each of its notes
-                const hexvoice::Sound& sd = warmSounds()[c.kind];
-                for (int k = 0; k < sd.n; k++) {
-                    if (c.kind == SND_TICK && k != (c.amp >= 0.6f ? 1 : 0)) continue;  // (a firmer one: lower)
-                    const hexvoice::Note& nt = sd.notes[k];
-                    hexvoice::NoteVoice* nv = nullptr;
-                    for (hexvoice::NoteVoice& q : notes)
-                        if (!q.n) {
-                            nv = &q;
-                            break;
-                        }
-                    if (!nv) break;  // (all busy: it's a lot at once anyway)
-                    *nv = hexvoice::NoteVoice{};
-                    nv->n = &nt;
-                    nv->t = -(c.delay + nt.at);
-                    nv->amp = (c.kind == SND_TICK ? 1.f : c.amp) * sd.gain;
-                    nv->wet = sd.wet;
-                }
-                cueTail.store(tl + 1u, std::memory_order_release);
-                continue;
-            }
             Voice* v = &voices[0];
             for (Voice& vv : voices)
                 if (vv.kind < 0) {
@@ -6698,13 +6600,7 @@ struct pet {
             cueTail.store(tl + 1u, std::memory_order_release);
         }
         const float* kDur = kSoundDur;
-        const float vol = clampf(volume.load(std::memory_order_relaxed), 0.f, 1.f) * 0.55f;  // 0.55: headroom
-        // his voice: per-sample constants
-        static const hexvoice::Tables tab;
-        const float kBright = std::exp(-dt / 0.08f), kPuff = std::exp(-dt / 0.03f);
-        const float nA = 1.f - std::exp(-kTau * 3000.f * dt), maxFc = 0.45f * (float)rate;
-        bool live = roomLeft > 0;
-        for (const hexvoice::NoteVoice& q : notes) live = live || q.n;
+        const float vol = clampf(volume.load(std::memory_order_relaxed), 0.f, 1.f) * 0.55f, dt = 1.f / (float)rate;  // 0.55: headroom
         // one-pole low-pass coefficients for the firework bang: 1.8 kHz for the crack, 320 Hz for the rumble
         const float kCrack = 1.f - std::exp(-kTau * 1800.f * dt), kRumble = 1.f - std::exp(-kTau * 320.f * dt);
         const float popFade = std::exp(-dt / 0.0016f);  // each crackle pop dies in ~1.6 ms
@@ -6798,79 +6694,6 @@ struct pet {
                         std::min(1.f, (d - tau) / 0.03f);
                 }
                 acc += x;
-            }
-            if (live) {  // his voice
-                float wetIn = 0.f;
-                for (hexvoice::NoteVoice& v : notes) {
-                    const hexvoice::Note* n = v.n;
-                    if (!n) continue;
-                    const float tau = v.t;
-                    v.t += dt;
-                    if (tau < 0.f) continue;
-                    if (tau >= n->dur) {
-                        v.n = nullptr;
-                        continue;
-                    }
-                    if (tau < dt) {  // (its first sample: its envelope's rates)
-                        const float dec = n->decay < 0.f ? 0.5f * n->dur : n->decay, r = std::min(n->rel, 0.5f * n->dur);
-                        v.dec = 1.f;
-                        v.rel = 1.f;
-                        v.bright = 1.f;
-                        v.puff = 1.f;
-                        v.lp = v.nlp = 0.f;
-                        v.ph1 = v.ph2 = v.vph = 0.f;
-                        // (stash the per-sample factors in the spare fields: decay, release)
-                        v.amp = v.amp;  // (as set)
-                        v.wet = v.wet;
-                        v.decK = std::exp(-dt / std::max(dec * 0.3f, 1e-3f));
-                        v.relK = std::exp(-5.f * dt / std::max(r, 1e-3f));
-                        v.relAt = n->dur - r;
-                    }
-                    float f = n->freqAt(tau);
-                    if (n->vibDepth > 0.f) {
-                        v.vph += n->vibRate * dt;
-                        if (v.vph >= 1.f) v.vph -= 1.f;
-                        const float ease = clampf((tau - n->vibDelay) / 0.15f, 0.f, 1.f);
-                        f *= 1.f + n->vibDepth * ease * hexvoice::Tables::look(tab.sine, v.vph);
-                    }
-                    float x = 0.f;
-                    if (n->tone) {
-                        v.ph1 += f * 0.998269f * dt;
-                        v.ph2 += f * 1.001734f * dt;
-                        v.ph1 -= (float)(int)v.ph1;
-                        v.ph2 -= (float)(int)v.ph2;
-                        x = 0.5f * (hexvoice::Tables::look(tab.sine, v.ph1) + hexvoice::Tables::look(tab.sine, v.ph2) +
-                                    n->wave * (hexvoice::Tables::look(tab.harm, v.ph1) + hexvoice::Tables::look(tab.harm, v.ph2)));
-                        const float fc = std::min(f * (n->brightB + (n->brightA - n->brightB) * v.bright), maxFc);
-                        v.bright *= kBright;
-                        const float w = kTau * fc * dt, a = w / (1.f + w);
-                        v.lp += a * (x - v.lp);
-                        x = v.lp;
-                    }
-                    if (n->breath > 0.f) {
-                        v.nlp += nA * (white() - v.nlp);
-                        x += n->breath * 3.f * v.nlp * v.puff;
-                        v.puff *= kPuff;
-                    }
-                    const float u = tau / n->att;
-                    float e = u < 1.f ? u * std::sqrt(u) : 1.f;
-                    e *= n->sus + (1.f - n->sus) * v.dec;
-                    v.dec *= v.decK;
-                    if (tau >= v.relAt) v.rel *= v.relK;
-                    e *= v.rel;
-                    const float o = 0.6f * v.amp * n->amp * e * x;  // (as loud as his old sounds)
-                    acc += o;
-                    wetIn += o * v.wet;
-                }
-                if (wetIn != 0.f) roomLeft = (int)(0.6f * (float)rate);
-                if (roomLeft > 0) {
-                    acc += room.step(wetIn);
-                    if (--roomLeft == 0) room.clear();
-                }
-                if (i + 1 < frames) {
-                    live = roomLeft > 0;
-                    for (const hexvoice::NoteVoice& q : notes) live = live || q.n;
-                }
             }
             acc *= vol;
             acc = acc / (1.f + std::fabs(acc));  // soft limit, so stacked sounds squash instead of clipping
@@ -10190,7 +10013,7 @@ struct pet {
         if (c == ROLL || c == HEAD_X || c == LOOK_X) v *= perfSide;
         return v;
     }
-    void perfStep() {
+    void perfStep(float dt = -1.f) {  // (dt < 0: set it outright, as a take starts)
         if (!perf) return;
         if ((seq && perf->expr >= 0) || classicOn || asleep || shown != perfExpr) {
             endPerf(true);
@@ -10206,7 +10029,7 @@ struct pet {
             }
         }
         if (tt >= perf->k[perf->n - 1].at + perf->lag) {
-            endPerf(false);
+            endPerf(true);  // (whatever it ended on is handed to the springs, which ease it home: never a snap)
             return;
         }
         for (int e = 0; e < 2; e++) {
@@ -10217,9 +10040,13 @@ struct pet {
             const PerfKey& b = perf->k[i];
             const float u = perfEase(b.ease, clampf((te - a.at) / std::max(b.at - a.at, 1e-3f), 0.f, 1.f));
             const float fromW = te <= 0.f ? 1.f : lerpf(a.from, b.from, u);
+            // (followed over a few frames rather than taken outright, so a take's sharpest accent is still quick
+            // but never a one-frame jump: on the little screen those read as a flicker)
+            const float k = dt < 0.f ? 1.f : 1.f - std::exp(-dt / 0.05f);
             for (int c = 0; c < POSE_N; c++) {
                 if (c == SHIVER) continue;
-                perfOff[e][c] = fromW * perfFrom[e][c] + lerpf(perfVal(a, c, e), perfVal(b, c, e), u);
+                const float want = fromW * perfFrom[e][c] + lerpf(perfVal(a, c, e), perfVal(b, c, e), u);
+                perfOff[e][c] += (want - perfOff[e][c]) * k;
             }
         }
     }
@@ -10329,7 +10156,7 @@ struct pet {
             static const int kPose[6] = {PET_EXPR_NEUTRAL, PET_EXPR_CURIOUS, XP_PEER, PET_EXPR_HAPPY, PET_EXPR_BORED, XP_DREAMY};
             static const float kAmt[6] = {0.f, 0.65f, 0.6f, 0.5f, 0.55f, 0.7f};
             const Expr& gx = gExpr[kPose[glanceMood]];
-            const float w = glanceW * kAmt[glanceMood] * (1.f - chillW);  // (chilling: a plain face)
+            const float w = glanceW * kAmt[glanceMood] * (1.f - chillW) * (1.f - 0.7f * plainW);  // (chilling: a plain face)
             for (int e = 0; e < 2; e++) {
                 // a curious look puts its bigger eye on the side it's looking at
                 const bool swap = glanceMood == GL_CURIOUS && glanceSide < 0.f;
@@ -10369,7 +10196,8 @@ struct pet {
                 const float* nt = e == 1 ? nz.r : nz.l;
                 // (tiredness shows through his mood, and through a chill too: resting tired is heavy-lidded)
                 const float kk = b.id == PET_EXPR_SLEEPY ? (total > 0.8f ? 0.8f / total : 1.f) : k;
-                const float bw = b.w * kk * (b.id == PET_EXPR_SLEEPY || b.id == XP_POP ? 1.f : makeWay);
+                const float bw = b.w * kk * (b.id == PET_EXPR_SLEEPY || b.id == XP_POP ? 1.f : makeWay) *
+                                 (1.f - (b.id == PET_EXPR_SLEEPY ? 0.6f : 0.85f) * plainW);  // (a plain spell: plain; tired a little)
                 for (int c = 0; c < POSE_N; c++)
                     if (c != SHIVER) poseTgt[e][c] += bw * (bt[c] - nt[c]);
             }
@@ -10400,7 +10228,7 @@ struct pet {
                 }
             }
         };
-        const float mk = resting ? 1.f - 0.4f * chillW : (seqExpr == PET_EXPR_NEUTRAL ? 0.9f : 0.35f);
+        const float mk = (resting ? 1.f - 0.4f * chillW : (seqExpr == PET_EXPR_NEUTRAL ? 0.9f : 0.35f)) * (1.f - plainW);
         for (int m = 0; m < IM_COUNT; m++) {
             if (moodW[m] < 0.01f) continue;
             addPose(kMoodLook[m].pose, kMoodLook[m].amt * moodW[m] * mk);
@@ -10409,7 +10237,7 @@ struct pet {
         if (resting && beatPose >= 0) {
             const float s = (float)(t - beatT0) / beatDur;
             if (s >= 1.f) beatPose = -1;
-            else if (s > 0.f) addPose(beatPose, beatAmt * std::sin(kPi * s));
+            else if (s > 0.f) addPose(beatPose, beatAmt * std::sin(kPi * s) * (1.f - 0.8f * plainW));
         }
         customTargets();
         clampLids();
@@ -10539,7 +10367,7 @@ struct pet {
         const float len = kBits[pick].keys[kBits[pick].n - 1].at;
         nextBit = t + len + (chained ? rng.range(0.3f, 0.8f) : 0.f) +
                   rng.range(2.f, 6.f) / std::max(0.3f, k) * (1.f + relaxW) * lerpf(1.3f, 0.75f, playfulness()) *
-                      (attending ? 2.f : 1.f);
+                      (attending ? 2.f : 1.f) * (plainOn ? 2.2f : 1.f);  // (a plain spell is a quieter stretch)
     }
 
     // ------------------------------------------------------------ its mood of the moment
@@ -10761,12 +10589,12 @@ struct pet {
         };
         switch (transStyle(to)) {
             case TS_POP:
-                transSpeed = 1.7f;
-                transZ = 0.5f;  // bouncy: springs past it and back
+                transSpeed = 1.5f;
+                transZ = 0.66f;  // (springing a little past it and back)
                 anticAmt = 0.06f;
                 bounce.v += 0.9f * k;
                 jolt(0.08f, 0.f, 1.2f * k, 0.f);
-                popEyes(0.45f, 0.07f);
+                popEyes(0.3f, 0.07f);
                 break;
             case TS_SNAP:
                 transSpeed = 2.1f;
@@ -10782,8 +10610,8 @@ struct pet {
                 jolt(0.15f, 0.f, -0.7f * k, 0.f);
                 break;
             case TS_JOLT:
-                transSpeed = 2.4f;
-                transZ = 0.55f;
+                transSpeed = 2.f;
+                transZ = 0.7f;
                 anticAmt = 0.f;
                 bounce.v += 0.7f * k;
                 jolt(0.f, 0.f, 0.9f * k, 0.f);
@@ -10809,7 +10637,12 @@ struct pet {
     // laughing shakes, excited bounces, love sways, sad sniffles, a pout quivers, angry huffs, annoyed
     // taps its foot, surprised has aftershocks, scared darts its eyes, suspicious shifts them, curious
     // tilts one way and the other, sleepy nods, bored slumps, proud lifts its chin.
-    float lidBLag[2] = {};  // the lower lid (its face's and a take's), eased: it never jumps up or flickers
+    float lidBLag[2] = {}, lidBLag2[2] = {};  // the lower lid (its face's and a take's), eased: it never jumps up or flickers
+    float lbPeak[2] = {};      // (the lower lid's recent high point, falling slowly: see buildEye)
+    float lastStepDt = 1.f / 60.f;
+    bool plainOn = false;  // a plain spell: his own resting eyes, no mood on them (see moodLayer)
+    double plainUntil = 0.0;
+    float plainW = 0.f;    // how far into a plain spell he is (eased in and out)
     // Where the lower lid last came to rest and where it's heading: on the way between them it shows no more of
     // the cut (a lid rising from below, LID_B's in-between) than either end does, so going from open eyes to his
     // ∩ arch (or back, as a face or a clip hands back) never flashes a flat slanted lid on the way.
@@ -11551,8 +11384,8 @@ struct pet {
             const bool canAct = !classicOn && !asleep && !revealing() && lastShownWas != PET_EXPR_ASLEEP;
             const Perf* pf = !canAct ? nullptr : (!seq && perfFor(shown)) ? perfFor(shown) : accentFor(shown);
             perfNext = pf;
-            if (gExpr[lastShownWas].r[CHEV] > 0.5f && gExpr[shown].r[CHEV] < 0.5f && !asleep) {
-                // > < back open: a mid-way chevron is all slivers, so a quick blink hides the swap
+            if (false && (gExpr[lastShownWas].r[CHEV] > 0.5f) != (gExpr[shown].r[CHEV] > 0.5f) && !asleep) {  // (now morphs via the arch)
+                // into > < or back open: a mid-way chevron is all slivers, so a quick blink hides the swap
                 startBlink(0.f, 0.7f);
                 chevHoldUntil = t + kBlinkClose * 0.7f;
             }
@@ -11589,11 +11422,15 @@ struct pet {
         spellStep(idle);
         emoteStep(idle, attending);
         holdStep();
+        lastStepDt = dt;
         for (int e = 0; e < 2; e++) {  // (~0.18 s: a face or a take can snap the eye, but the lower lid always glides;
                                        // a wink's or joy's full arch still comes quickly)
             const float want = pose[e][LID_B].y + perfOff[e][LID_B];
-            const float tau = std::max(want, lidBLag[e]) > 0.55f ? 0.06f : 0.18f;
-            lidBLag[e] += (want - lidBLag[e]) * (1.f - std::exp(-dt / tau));
+            // (it comes up promptly but always eases back down, so a quick squint never flickers up and off;
+            // two stages, so it starts and stops gently too)
+            const float tau = want > lidBLag2[e] ? (want > 0.55f ? 0.05f : 0.09f) : 0.24f;
+            lidBLag2[e] += (want - lidBLag2[e]) * (1.f - std::exp(-dt / tau));
+            lidBLag[e] += (lidBLag2[e] - lidBLag[e]) * (1.f - std::exp(-dt / 0.035f));
             lbTo[e] = poseTgt[e][LID_B] + perfOff[e][LID_B] + custAdd[e][LID_B];
             if (std::fabs(lidBLag[e] - lbTo[e]) < 0.02f && std::fabs(want - lbTo[e]) < 0.02f) lbFrom[e] = lbTo[e];
         }
@@ -11602,6 +11439,13 @@ struct pet {
             const bool on = autoMode && !asleep && !classicOn && !revealing() && dizzy < 0.05f && !dancing && temp < 0 &&
                             shown != PET_EXPR_ASLEEP && listening == 0 && quiet;
             moodLayer += ((on ? 1.f - chillW : 0.f) - moodLayer) * (1.f - std::exp(-dt / 0.3f));
+            // plain spells: now and then his mood's face eases away for a while and he just has his own
+            // plain eyes, still looking about and blinking (moods drift back in after)
+            if (t >= plainUntil) {
+                plainOn = !plainOn;
+                plainUntil = t + (plainOn ? rng.range(7.f, 18.f) : rng.range(8.f, 20.f));
+            }
+            plainW += ((plainOn ? 1.f : 0.f) - plainW) * (1.f - std::exp(-dt / 1.4f));
         }
         if (autoMode) {
             const bool calmNow = !asleep && temp < 0 && mood == PET_EXPR_NEUTRAL && !attending && !sn.down &&
@@ -11731,13 +11575,13 @@ struct pet {
                 const float a = p[P_MOTION_SACCADE] / 0.6f * lerpf(0.75f, 1.25f, feel.energy) * (1.f - 0.45f * relaxW) *
                                 (1.f - 0.6f * chillW);
                 pwFrom = pwBase;
-                const bool hop = rng.f01() < 0.55f;  // (mostly hops and holds, as in the clips: few slow glides)
-                pwTo = rng.f01() < 0.12f ? V2{0.f, 0.f}
-                                         : V2{clampf(rng.normal() * 0.11f, -0.24f, 0.24f),
-                                              clampf(rng.normal() * 0.12f - 0.02f, -0.28f, 0.26f)} * a;
+                // (slow, small glides and long holds: quick little hops read as jitter on the screen)
+                pwTo = rng.f01() < 0.2f ? V2{0.f, 0.f}
+                                        : V2{clampf(rng.normal() * 0.07f, -0.16f, 0.16f),
+                                             clampf(rng.normal() * 0.075f - 0.01f, -0.18f, 0.16f)} * a;
                 pwT0 = t;
-                pwDur = (hop && relaxW < 0.5f) ? rng.range(0.07f, 0.12f) : rng.range(0.35f, 0.8f) * (1.f + 0.5f * relaxW);
-                pwNext = t + pwDur + (hop ? rng.range(0.9f, 2.2f) : (rng.f01() < 0.22f ? rng.range(0.6f, 1.4f) : rng.range(0.f, 0.12f)));
+                pwDur = rng.range(0.55f, 1.1f) * (1.f + 0.5f * relaxW);
+                pwNext = t + pwDur + rng.range(1.6f, 3.6f);
             }
             if (t >= nextPulse) {  // pupils gently stretch taller and back
                 pulseTarget = pulseTarget > 0.5f ? 0.f : 1.f;
@@ -11807,7 +11651,7 @@ struct pet {
         }
         if (autoMode && !asleep && t >= nextMicro) {
             nextMicro = t + rng.range(1.4f, 3.f) * lerpf(1.3f, 0.8f, feel.focus) * (1.f + 0.6f * relaxW) * (1.f + 1.5f * chillW);
-            micro = rng.f01() < 0.35f ? V2{0.f, 0.f} : randomDir(0.025f, 0.05f) * (1.f - 0.5f * chillW);
+            micro = {0.f, 0.f};  // (no micro-flicks of the eyes: they read as jitter; the slow drift keeps him alive)
         }
         if (!autoMode || asleep) micro = {0.f, 0.f};
         const bool fidgety = autoMode && !asleep && !seq && !sn.down && !attending && peek == PEEK_NONE && !listening &&
@@ -12053,19 +11897,19 @@ struct pet {
                 pose[e][c].step(dt, goal, sk[r][shape ? 1 : 0]);
             }
         }
-        perfStep();
+        perfStep(dt);
         floatK += ((sn.airborne && sn.flown ? 1.f : 0.f) - floatK) * (1.f - std::exp(-dt / 0.12f));
-        bounce.step(dt, 1.f + 0.07f * floatK, 3.2f, 0.22f);
+        bounce.step(dt, 1.f + 0.07f * floatK, 3.2f, 0.36f);
         surge.step(dt, 0.f, 2.2f, 0.55f);  // (a fresh surge of the feeling dies away in about half a second)  // (weightless in the air: a little stretched)
         remS.step(dt, remX, 7.f, 0.55f);
         if (jelAt >= 0.0 && t >= jelAt) {  // the second eye's pop, delivered a beat after the first
             jel[jelEye].v += jelAmt;
             jelAt = -1.0;
         }
-        for (Spring& j : jel) j.step(dt, 1.f, 3.8f, 0.26f);  // each eye's own poke jelly, a little quicker than bounce
-        for (int e = 0; e < 2; e++) {  // slosh: each eye is its own jelly with a slightly different wobble
-            slosh[e][0].step(dt, sloshDrive.x, e ? 3.7f : 4.1f, e ? 0.26f : 0.3f);
-            slosh[e][1].step(dt, sloshDrive.y, e ? 4.1f : 3.7f, e ? 0.3f : 0.26f);
+        for (Spring& j : jel) j.step(dt, 1.f, 3.8f, 0.42f);  // (a little quicker: one eye is lighter)
+        for (int e = 0; e < 2; e++) {  // each eye its own jelly: slightly different wobble
+            slosh[e][0].step(dt, sloshDrive.x, e ? 3.7f : 4.1f, e ? 0.4f : 0.44f);
+            slosh[e][1].step(dt, sloshDrive.y, e ? 4.1f : 3.7f, e ? 0.44f : 0.4f);
             V2 q{slosh[e][0].y, slosh[e][1].y};
             const float r = len(q), lim = 0.34f;
             if (r > lim) {  // past 0.34 face units: it bonks off the edge and bounces back
@@ -13573,8 +13417,8 @@ struct pet {
         for (int c = 0; c < POSE_N; c++) pv[c] = pose[e][c].y + perfOff[e][c] + (c == ROLL || c == LEAN ? 0.f : custAdd[e][c]);
         const float exactK = custExactK(), quietK = std::max(custQuietK(), quietS);
         pv[LID_B] = lerpf(lidBLag[e], pv[LID_B], quietK);
-        const float lbBase = pv[LID_B];  // (before the mood's own lower lid, which is meant)
-        if (const float moodLayer = this->moodLayer * (1.f - quietK); moodLayer > 0.001f) {  // the mood's look (moodW: each mood eases in and out over a couple of seconds)
+        float lbBase = pv[LID_B];  // (before the mood's own lower lid, which is meant)
+        if (const float moodLayer = this->moodLayer * (1.f - quietK) * (1.f - plainW); moodLayer > 0.001f) {  // the mood's look (moodW: each mood eases in and out over a couple of seconds)
             MoodTint mt{};
             float pup = 0.f, wsum = 0.f;
             for (int m = 0; m < IM_COUNT; m++) {
@@ -13604,6 +13448,24 @@ struct pet {
                 pv[LID_T_ANG] *= 1.f - good;
                 if (pv[LID_B] < 0.45f) pv[LID_B] = std::min(0.45f, pv[LID_B] + 0.6f * down);
             }
+        }
+        {  // a lid or flat only a hair from open is drawn open: a sliver of a line that comes and goes reads as a
+           // flicker. A soft knee: next to nothing under ~0.03, eased in to 0.1, and from there just as it was (1 is still 1)
+            auto knee = [](float x) {
+                constexpr float k = 0.05f;
+                return x <= 0.f ? x : (x < 2.f * k ? x * x / (4.f * k) : x - k) / (1.f - k);
+            };
+            for (int c : {LID_T, FLAT_T, FLAT_B}) pv[c] = knee(pv[c]);
+            pv[PUPIL_SZ] *= 1.f - smooth01(0.f, 0.3f, clampf(pv[CHEV], 0.f, 1.f));  // (> <: no pupil, none left on the way)
+            // The lower lid's corner cut shows even at a few hundredths, and small leftovers (a mood's tint, a lid
+            // easing home) made it flicker up by a hair. So it only shows once the lid has lately been up for real:
+            // a gate opens as its recent high point passes 0.08..0.2 and closes only as that high point falls slowly
+            // (0.5 a second). Resting hairs never open it; a lid coming down glides all the way to 0 (the gate is
+            // still open behind it); going up, it eases in over 0.08..0.2.
+            lbPeak[e] = std::max(pv[LID_B], lbPeak[e] - 0.5f * lastStepDt);
+            const float lbGate = smooth01(0.08f, 0.2f, lbPeak[e]);
+            pv[LID_B] *= lbGate;
+            lbBase *= lbGate;
         }
         if (perf) {  // (a take pushes past the pose, but not past what the shapes can do)
             for (int c : {LID_T, LID_B, FLAT_T, FLAT_B, FLAT_IN, CHEV, POINT}) pv[c] = clampf(pv[c], 0.f, 1.f);
@@ -13669,7 +13531,8 @@ struct pet {
             const float cap = custCut[(e == 1) != poseFlip() ? 1 : 0], xk = custExactK();
             cutK += (std::min(cutK, cap) - cutK) * xk;
         }
-        const float cheekK = cutK * (1.f - lidClose) *
+        // (the cut stays through a blink: the top lid comes down onto it, below)
+        const float cheekK = cutK *
                              (1.f - clampf(pv[CHEV], 0.f, 1.f));
         for (int i = 0; i < N_BODY; i++) {
             V2 q{loc[i].x * halfW, loc[i].y * halfH};
@@ -13718,6 +13581,11 @@ struct pet {
         // outline bends and thins point by point, its ends staying round, like cheeks pushing up.
         const float shut = std::max(bc, smooth01(0.6f, 1.f, pv[LID_T]));
         const float smile = smooth01(0.3f, 1.f, clampf(pv[LID_B], 0.f, 1.f));  // (below ~0.45 it's mostly the cheek, above)
+        // Into > < (and back): the eye stays one solid shape all the way. It narrows into a tall rounded bar
+        // while the bar's middle pushes toward the nose, bending it into the >; every point of the outline keeps
+        // its place around the eye, so it never thins to a line or breaks into slivers. Out is the same, reversed.
+        const float chevRaw = clampf(pv[CHEV], 0.f, 1.f);
+        const float chevShut = 0.f;
         float xw = 0.f;
         for (int i = 0; i < N_BODY; i++) xw = std::max(xw, std::fabs(loc[i].x));
         const float eyeH = yHigh - yLow;
@@ -13727,27 +13595,37 @@ struct pet {
         // rounder, happier arch). kCap: where on the outline the band's round end caps start.
         constexpr float kArchDrop = 0.34f, kCap = 0.75f;
         const float r0 = 0.5f * archTh, straight = std::max(0.95f * xw - r0, 0.f), capS = std::sqrt(1.f - kCap * kCap);
-        // Squeezed into a chevron (> <, laughing, scrunched): the same round-ended band, bent at its
-        // middle into a V pointing toward the nose. The corner is rounded so the band never folds
-        // over itself.
-        const float chev = smooth01(0.f, 1.f, clampf(pv[CHEV], 0.f, 1.f));
-        const float cR = 0.5f * eyeH * 0.27f, cStraight = std::max(0.95f * xw - cR, 0.f), cLen = cStraight + cR;
+        // Squeezed into a chevron (> <, laughing, scrunched): the same band with round ends, bent at its middle
+        // into a V whose point is toward the nose, the corner rounded so the band never folds over itself
+        const float chev = smooth01(0.f, 0.7f, chevRaw), bend = smooth01(0.25f, 1.f, chevRaw);
         const float yMidE = 0.5f * (yLow + yHigh), armH = 0.36f * eyeH;
-        const V2 cA{-inner * 0.5f * xw, yMidE + armH}, cT{inner * 0.42f * xw, yMidE}, cB{-inner * 0.5f * xw, yMidE - armH};
-        auto chevAt = [&](float s, V2& at, V2& tan) {  // the V's centre line, s from -1 (top end) to 1 (bottom end)
-            constexpr float sb = 0.3f;
-            auto line = [&](float q) { return q <= 0.f ? cA + (cT - cA) * (q + 1.f) : cT + (cB - cT) * q; };
-            if (std::fabs(s) < sb) {  // round the corner: a quadratic curve pulled toward the point
-                const float u = (s + sb) / (2.f * sb);
-                const V2 p0 = line(-sb), p2 = line(sb);
-                at = p0 * ((1.f - u) * (1.f - u)) + cT * (2.f * u * (1.f - u)) + p2 * (u * u);
-                tan = (cT - p0) * (2.f * (1.f - u)) + (p2 - cT) * (2.f * u);
+        const float cR = 0.135f * eyeH;  // (the band's half thickness)
+        const float alF = std::atan2(armH, 0.92f * xw), LF = std::hypot(0.92f * xw, armH);
+        const float cAl = lerpf(0.5f * kPi, alF, bend), cL = lerpf(0.9f * std::max(0.5f * eyeH - cR, 0.f), LF, bend);
+        const float cCa = std::cos(cAl), cSa = std::sin(cAl);
+        const float cTx = lerpf(0.f, -0.04f * xw, bend) + 0.5f * cL * cCa;  // (the point; the whole shape stays centred)
+        const float cArc = 0.5f * cR * (kPi - 2.f * alF);                     // (outline length given to the point's round)
+        const float cPer = 2.f * cArc + 4.f * cL + 2.f * kPi * cR;
+        const float cNotch = cR * cCa / std::max(cSa, 1e-3f);                 // (where the inner edges meet)
+        // a point on the >'s outline, u from -cPer/2 to cPer/2 going round it (0 at the point, + over the top arm);
+        // in the eye's own frame with x toward the nose
+        auto chevAt = [&](float u) {
+            float q = std::fabs(u);
+            const V2 T{cTx, 0.f}, dA{-cCa, cSa}, nA{cSa, cCa};
+            V2 at;
+            if (q < cArc) {
+                const float th = (q / std::max(cArc, 1e-6f)) * (0.5f * kPi - cAl);
+                at = T + V2{std::cos(th), std::sin(th)} * cR;
+            } else if ((q -= cArc) < cL) {
+                at = T + dA * q + nA * cR;
+            } else if ((q -= cL) < kPi * cR) {
+                const float th = 0.5f * kPi - cAl + q / cR;
+                at = T + dA * cL + V2{std::cos(th), std::sin(th)} * cR;
             } else {
-                at = line(s);
-                tan = s < 0.f ? cT - cA : cB - cT;
+                q -= kPi * cR;
+                at = T + dA * std::max(cL - q, cNotch) - nA * cR;
             }
-            const float tl = len(tan);
-            tan = tl > 1e-6f ? tan * (1.f / tl) : V2{1.f, 0.f};
+            return V2{at.x, u < 0.f ? -at.y : at.y};
         };
         for (int i = 0; i < N_BODY; i++) {
             if (smile > 0.f && xw > 1e-6f) {
@@ -13770,26 +13648,28 @@ struct pet {
                 loc[i] = loc[i] + (V2{bx - d * o, arch + o} - loc[i]) * smile;
             }
             if (chev > 0.f && xw > 1e-6f) {
-                const float c = dirN[i].x, sn = dirN[i].y;
-                float bx, by;
-                if (std::fabs(c) <= kCap) {
-                    bx = cStraight * c / kCap;
-                    by = sn >= 0.f ? cR : -cR;
-                } else {
-                    const float psi = std::asin(clampf(sn / capS, -1.f, 1.f));
-                    bx = std::copysign(cStraight + cR * std::cos(psi), c);
-                    by = cR * std::sin(psi);
-                }
-                V2 at, tan;
-                chevAt(clampf(bx / cLen, -1.f, 1.f), at, tan);
-                const V2 nrm{-tan.y, tan.x};
-                const float side = inner * nrm.x >= 0.f ? 1.f : -1.f;  // keeps the band's top edge on the V's outside
-                loc[i] = loc[i] + (at + nrm * (by * side) - loc[i]) * chev;
+                const float ph = std::atan2(dirN[i].y, inner * mir * dirN[i].x);  // (round the eye, 0 toward the nose)
+                const V2 c = chevAt(ph / (2.f * kPi) * cPer);
+                loc[i] = loc[i] + (V2{inner * c.x, yMidE + c.y} - loc[i]) * chev;
             }
-            if (shut > 0.f) {
+        }
+        // closing: onto a thin bowl at the bottom, or, with the lower lid up (a cheek or a smile's arch), onto the
+        // eye's own lower edge as it is now, so the lids meet there and the bottom never flips shape mid-blink
+        float lowY[N_BODY];
+        for (int i = 0; i < N_BODY; i++) lowY[i] = std::min(loc[i].y, loc[(N_BODY - i) % N_BODY].y);
+        const float slBc = 0.3f + 0.6f * clampf(pv[LID_B_ANG], -1.f, 1.f), bwBc = 0.2f + 0.5f * clampf(pv[LID_B_CRV], -0.8f, 1.f);
+        const float shutAll = std::max(shut, chevShut) * (1.f - chev);  // (scrunched into > <, there's nothing to blink)
+        for (int i = 0; i < N_BODY; i++) {
+            if (shutAll > 0.f) {
                 const float u = xw > 1e-6f ? loc[i].x / xw : 0.f, u2 = u * u;
-                const float bowl = yLow + 0.05f * eyeH * u2 + up[i] * (0.02f + 0.11f * u2) * eyeH;
-                loc[i].y = lerpf(loc[i].y, bowl, shut);
+                const float thick = up[i] * (0.02f + 0.11f * u2) * eyeH;
+                float tgt = yLow + 0.05f * eyeH * u2 + thick;
+                if (cheekK > 0.001f) {  // (the cheek's lid line, as it's cut above: the bowl rests on it)
+                    const float xn = clampf(mir * loc[i].x / std::max(halfW, 1e-6f), -1.f, 1.f);
+                    tgt = std::max(tgt, halfH * (-1.f + cheekK * (1.f + slBc * xn * preOuter - bwBc * xn * xn)) + thick);
+                }
+                if (smile > 0.f) tgt = lerpf(tgt, lowY[i] + 0.4f * thick, smile);  // (an arch is a band already: thinner)
+                loc[i].y = lerpf(loc[i].y, tgt, shutAll);
             }
             if (blob.on && blob.k > 0.f) {  // the ball of light: each point slides out (or in) onto the ball's outline
                 // Each point goes by its direction on the eye's unit outline, not where it is now, so a
@@ -16179,7 +16059,7 @@ struct pet {
         customExact();
         quietS = std::max(custQuietK(), quietS - dt / 0.3f);
         if (still)  // (held: the lower lid's glide keeps up, so nothing stale shows when it lets go)
-            for (int e = 0; e < 2; e++) lidBLag[e] = pose[e][LID_B].y + perfOff[e][LID_B];
+            for (int e = 0; e < 2; e++) lidBLag[e] = lidBLag2[e] = pose[e][LID_B].y + perfOff[e][LID_B];
         if (still) {
             for (int e = 0; e < 2; e++)
                 for (int k = 0; k < 2; k++) gaze[e][k].reset(k ? gazeTarget[e].y : gazeTarget[e].x);

@@ -1132,7 +1132,7 @@ int main() {
         for (int i = 0; i < 120; i++) pet_update(q, 1.f / 60.f);
         pet_feed_battery(q, 60.f, 1);
         bool stars = false, bar = false;
-        for (int f = 0; f < 60 * 7; f++) {
+        for (int f = 0; f < 60 * 10; f++) {  // (he's only just booted: the bolts wait for his wake-up, and any little story he's in)
             pet_feed_battery(q, 60.f, 1);
             pet_update(q, 1.f / 60.f);
             pet_state_t st;

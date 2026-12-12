@@ -5,6 +5,11 @@
 #   --personal: no-audio, and the classic first boot (a ball bouncing on a white screen, ...)
 set -euo pipefail
 cd "$(dirname "$0")/../firmware"
+# (ESP-IDF's Python environment is tied to the Python it was set up with: if the system Python has moved on
+# since, use the environment that's there)
+if [ -z "$IDF_PYTHON_ENV_PATH" ]; then
+  for env in ~/.espressif/python_env/idf5.5_py3.*_env; do [ -x "$env/bin/python" ] && export IDF_PYTHON_ENV_PATH="$env"; done
+fi
 . ~/esp/esp-idf/export.sh >/dev/null
 BUILD=(-B build)
 if [ "${1:-}" = "--no-audio" ]; then
