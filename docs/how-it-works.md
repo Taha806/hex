@@ -28,7 +28,7 @@ The line between them is `core/include/pet.h`. If you read one file first, make 
    The engine does all the interpreting: the firmware never decides "that was a tap".
 2. **`pet_update(pet, dt)`**. The engine moves time on by `dt` seconds. Inside, in order:
    - `senseStep` turns the raw readings into events: taps, double taps, petting, swipes,
-     circles, shakes, knocks, being thrown, loud bangs, music, the button presses.
+     circles, shakes, knocks, flicks, rocking, being thrown, loud bangs, music, the button presses.
    - `behave` decides what he's doing: which expression he's wearing, where he's looking, whether
      an idle animation or a reaction is playing, when to blink, whether he's falling asleep.
    - `physics` runs springs (several small steps per frame) that chase those targets, which is

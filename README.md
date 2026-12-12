@@ -104,6 +104,11 @@ To give him a particular look instead of a random one, edit `firmware/main/pet_l
 | **double tap and hold** | talk to him (a voice command, below); let go when you're done |
 | **shake, knock, turn upside down, lay face-down** | dizzy, startled, sulky, asleep |
 | **toss him up gently and catch him** | whee! Too high and he gets scared |
+| **flick him sideways, or tip him with a flick of the wrist** | he slides off that side and comes back in from the other |
+| **knock twice** | knock knock: he perks up and looks the way it came from |
+| **rock him gently side to side** | his eyes grow heavy and he dozes off |
+| **hold him on his back in your hand** | cradled: he goes soft and content |
+| **turn him face down while he's ringing** | hush: an alarm snoozes, a timer or reminder stops |
 | **music nearby** | he dances to the beat |
 | **BOOT, click** | the time, spun into his eyes as digits. If a timer's running, the time left comes first. Click again for the next |
 | **BOOT, double click** | brand-new random eyes |
@@ -115,8 +120,8 @@ To give him a particular look instead of a random one, edit `firmware/main/pet_l
 
 **Voice commands** work offline (Espressif's ESP-SR speech model) and only while your finger is
 down, so he never acts on something he overheard. Try "what time is it", "set a timer for five
-minutes", "how long is left", "stop", "good boy", "good night", "be quiet". The full list is in
-`scripts/voice_phrases.py`.
+minutes", "how long is left", "stop", "good boy", "good night", "be quiet", or "play a game" (a
+round maze: tilt him to roll the ball to the middle). The full list is in `scripts/voice_phrases.py`.
 
 ## The clock
 

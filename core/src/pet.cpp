@@ -1766,6 +1766,7 @@ pet_command_t parseCommand(const char* text, float* secs) {
         return PET_CMD_BREAK;
     }
     if (ws.seq("how", "long") && (ws.has("been") || ws.has("going"))) return PET_CMD_STOPWATCH_SHOW;
+    if (ws.has("maze") || ws.has("game")) return PET_CMD_GAME;
     if (ws.has("dice") || ws.has("die") || ws.has("dices")) return PET_CMD_DICE;
     if (ws.has("coin") || (ws.has("heads") && ws.has("tails")) || ws.seq("heads", "or")) return PET_CMD_COIN;
     if ((ws.has("yes") && ws.has("no")) || ws.has("should") || ws.seq("yes", "or")) return PET_CMD_YESNO;
@@ -6302,7 +6303,13 @@ struct pet {
         float acc[3] = {0.f, 0.f, 1.f}, gyr[3] = {0.f, 0.f, 0.f}, grav[3] = {0.f, 0.f, 1.f};
         bool gravInit = false, faceDownSleep = false, tiltOn = false;
         float dyn = 0.f, energy = 0.f, shakeT = 0.f;
-        double lastShake = -10.0, lastBump = -10.0;
+        double lastShake = -10.0, lastBump = -10.0, lastFlick = -10.0;
+        bool flipSilenced = false;
+        // rocked, cradled, knocked twice
+        float rg[3] = {0.f, 0.f, 1.f}, rockBase[2] = {}, rockAmp[2] = {}, gyroM = 0.f, cradleT = 0.f;
+        int rockN = 0, rockSide = 0;
+        double rockLastX = -10.0, lastCradle = -10.0, lastKnock2 = -10.0;
+        bool rockDrowsy = false;
         double bumpAt = -1.0;  // a knock waits a moment before it startles, in case it's the start of a throw
         // Thrown or dropped: in free fall the accelerometer reads about 0 g. A throw has a push before
         // it (over 1 g) and a catch after it (a spike); the gyro summed while in the air is its spin.
@@ -6421,7 +6428,7 @@ struct pet {
     double wallAt = -1000.0;
     int tzMin = 0;
     enum { PEEK_NONE, PEEK_CLOCK, PEEK_TIMER, PEEK_MUTE, PEEK_UNMUTE, PEEK_STOPWATCH, PEEK_DICE, PEEK_COIN, PEEK_YES,
-           PEEK_NO, PEEK_ALARM, PEEK_REMIND, PEEK_DIAL, PEEK_ALARMS };  // what its eyes become (pet_state_t.peek: keep the old numbers)
+           PEEK_NO, PEEK_ALARM, PEEK_REMIND, PEEK_DIAL, PEEK_ALARMS, PEEK_MAZE };  // what its eyes become (pet_state_t.peek: keep the old numbers)
     // a timer of an hour or more (or the dial wound that far): shown as h:mm:ss
     long long longTimeSecs() const {
         if (picture == PEEK_DIAL) return dialKind != DK_ALARM ? (long long)dialShown * 60 : 0;
@@ -7418,6 +7425,7 @@ struct pet {
                     else playSequence(kNope, SEQ_N(kNope));
                     break;
                 case PET_CMD_DICE: rollDice(); break;
+                case PET_CMD_GAME: startMaze(); break;
                 case PET_CMD_COIN: flipCoin(); break;
                 case PET_CMD_YESNO:  // a think first (looking up one way, then the other), then the answer
                     playSequence(kPonder, SEQ_N(kPonder));
@@ -8677,6 +8685,260 @@ struct pet {
         take(snoozeUnix);
         take(remindUnix);
         return w;
+    }
+
+    // ---- the maze: round, to fit his screen. A centre (the goal) and rings round it, cut into cells that
+    // double outward (6, 12, 12, 24, 24) so they stay about square. A new one every time, carved depth first
+    // (every cell joined, one way between any two: it can always be done); the start is the outer cell
+    // farthest from the middle. Tilt him: the ball (his pupil's colour) rolls downhill and knocks on the walls.
+    // Haptics: a knock as hard as it hits, a faint grain as it rolls, a soft click each ring nearer the middle,
+    // and a rising triple when it drops in.
+    static constexpr int kMzRings = 4;
+    static constexpr float kMzR0 = 0.2f, kMzW = 0.16f, kMzBall = 0.043f, kMzWall = 0.024f;
+    static constexpr int kMzN[kMzRings + 1] = {1, 6, 12, 12, 24};  // cells in each ring (0: the centre)
+    static constexpr int kMzCells = 1 + 6 + 12 + 12 + 24;
+    static constexpr int kMzMax = 24;
+    bool mzIn[kMzRings + 1][kMzMax] = {}, mzCw[kMzRings + 1][kMzMax] = {};  // walls: inside a cell; on its clockwise side
+    struct MzArc {
+        float r, a0, a1;  // radians, a0 < a1
+    };
+    struct MzSeg {
+        V2 a, b;
+    };
+    MzArc mzArc[64];
+    MzSeg mzSeg[kMzRings * kMzMax];
+    int nMzArc = 0, nMzSeg = 0, mzRingNow = 0;
+    V2 mzBall, mzVel;
+    double mzStart = -10.0, mzWonAt = -1.0, mzLastKnock = -10.0;
+    float mzRoll = 0.f;
+    V2 mzDrawnBall, mzPrevBall;  // (where the ball is drawn, and where it was before: with the maze up and still,
+                                 // only round them is redrawn. Built more than once a frame, so kept till it moves)
+    bool mzDrawnSteady = false;
+    float mzF[3] = {0.f, 0.f, 1.f};  // what the accelerometer feels, barely smoothed: tilt, and jolts too
+    bool mzOn = false;
+    static float mzRin(int k) { return k == 0 ? 0.f : kMzR0 + (float)(k - 1) * kMzW; }
+    static float mzAng(int k, float s) { return kTau * s / (float)kMzN[k]; }
+    static V2 mzCellC(int k, int s) {
+        if (k == 0) return {0.f, 0.f};
+        const float r = mzRin(k) + 0.5f * kMzW, a = mzAng(k, (float)s + 0.5f);
+        return {r * std::cos(a), r * std::sin(a)};
+    }
+    static int mzRingOf(V2 p) {
+        const float r = len(p);
+        return r < kMzR0 ? 0 : std::min(kMzRings, 1 + (int)((r - kMzR0) / kMzW));
+    }
+    void startMaze() {
+        if (asleep) return;
+        constexpr int kCells = kMzCells;
+        int base[kMzRings + 1];
+        for (int k = 0, b = 0; k <= kMzRings; k++) base[k] = b, b += kMzN[k];
+        auto id = [&](int k, int s) { return base[k] + s; };
+        auto ringOf = [&](int c) {
+            int k = kMzRings;
+            while (base[k] > c) k--;
+            return k;
+        };
+        // a cell's neighbours, and the wall between: (kind 0, cell's own inner wall; 1, cell's cw wall)
+        struct Nb {
+            int cell, wk, wr, ws;
+        };
+        auto nbs = [&](int c, Nb* out) {
+            const int k = ringOf(c), s = c - base[k];
+            int n = 0;
+            if (k == 0) {
+                for (int q = 0; q < kMzN[1]; q++) out[n++] = {id(1, q), 0, 1, q};
+                return n;
+            }
+            const int m = kMzN[k] / kMzN[k - 1];
+            out[n++] = {k == 1 ? 0 : id(k - 1, s / m), 0, k, s};  // in
+            out[n++] = {id(k, (s + 1) % kMzN[k]), 1, k, s};          // clockwise
+            const int sl = (s + kMzN[k] - 1) % kMzN[k];
+            out[n++] = {id(k, sl), 1, k, sl};                          // anticlockwise
+            if (k < kMzRings) {
+                const int m2 = kMzN[k + 1] / kMzN[k];
+                for (int q = 0; q < m2; q++) out[n++] = {id(k + 1, s * m2 + q), 0, k + 1, s * m2 + q};  // out
+            }
+            return n;
+        };
+        for (int k = 0; k <= kMzRings; k++)
+            for (int s2 = 0; s2 < kMzMax; s2++) mzIn[k][s2] = mzCw[k][s2] = true;
+        bool seen[kCells] = {};
+        int stack[kCells], n = 0;
+        stack[n++] = 0;
+        seen[0] = true;
+        Nb nb[8];
+        while (n > 0) {
+            const int cur = stack[n - 1];
+            const int nn = nbs(cur, nb);
+            int opts[8], no = 0;
+            for (int q = 0; q < nn; q++)
+                if (!seen[nb[q].cell]) opts[no++] = q;
+            if (!no) {
+                n--;
+                continue;
+            }
+            const Nb& w = nb[opts[rng.next() % (uint32_t)no]];
+            (w.wk == 0 ? mzIn : mzCw)[w.wr][w.ws] = false;
+            seen[w.cell] = true;
+            stack[n++] = w.cell;
+        }
+        // the start: the outer cell the longest way from the middle
+        int dist[kCells], q[kCells], qh = 0, qt = 0;
+        for (int c = 0; c < kCells; c++) dist[c] = -1;
+        dist[0] = 0;
+        q[qt++] = 0;
+        while (qh < qt) {
+            const int cur = q[qh++];
+            const int nn = nbs(cur, nb);
+            for (int k = 0; k < nn; k++)
+                if (!(nb[k].wk == 0 ? mzIn : mzCw)[nb[k].wr][nb[k].ws] && dist[nb[k].cell] < 0)
+                    dist[nb[k].cell] = dist[cur] + 1, q[qt++] = nb[k].cell;
+        }
+        int start = base[kMzRings];
+        for (int s2 = 0; s2 < kMzN[kMzRings]; s2++)
+            if (dist[base[kMzRings] + s2] > dist[start]) start = base[kMzRings] + s2;
+        mzBall = mzCellC(kMzRings, start - base[kMzRings]);
+        mzVel = {0.f, 0.f};
+        mzRingNow = kMzRings;
+        for (int i = 0; i < 3; i++) mzF[i] = sn.acc[i];
+        // the walls: each ring's inner circle in runs (and the rim, whole), then the spokes
+        nMzArc = nMzSeg = 0;
+        for (int k = 1; k <= kMzRings + 1; k++) {
+            const int N = kMzN[std::min(k, kMzRings)];
+            auto on = [&](int s2) { return k > kMzRings || mzIn[k][s2]; };
+            int first = 0;  // (start the runs at a gap, so one doesn't wrap round)
+            while (first < N && on(first)) first++;
+            if (first == N) {
+                mzArc[nMzArc++] = {mzRin(k), 0.f, kTau};
+                continue;
+            }
+            int s2 = 0;
+            while (s2 < N) {
+                const int a = (first + s2) % N;
+                if (!on(a)) {
+                    s2++;
+                    continue;
+                }
+                const int s0 = s2;
+                while (s2 < N && on((first + s2) % N)) s2++;
+                const float a0 = mzAng(k > kMzRings ? kMzRings : k, (float)(first + s0)), a1 = mzAng(k > kMzRings ? kMzRings : k, (float)(first + s2));
+                if (nMzArc < 64) mzArc[nMzArc++] = {mzRin(k), a0, a1};
+            }
+        }
+        for (int k = 1; k <= kMzRings; k++)
+            for (int s2 = 0; s2 < kMzN[k]; s2++)
+                if (mzCw[k][s2]) {
+                    const float a = mzAng(k, (float)s2 + 1.f), r0 = mzRin(k), r1 = r0 + kMzW;
+                    mzSeg[nMzSeg++] = {{r0 * std::cos(a), r0 * std::sin(a)}, {r1 * std::cos(a), r1 * std::sin(a)}};
+                }
+        mzOn = true;
+        mzStart = t;
+        mzWonAt = -1.0;
+        startPeek(PEEK_MAZE, 1e6f);
+        buzz(0.35f, 0.02f, 0.3f);
+    }
+    void mazeStep(float dt) {
+        if (!mzOn) return;
+        if (peek != PEEK_MAZE) {  // (put away: a tap, a shake)
+            mzOn = false;
+            return;
+        }
+        if (mzWonAt >= 0.0) {
+            mzBall = mzBall * std::exp(-8.f * dt);  // (it settles in the middle)
+            if (t - mzWonAt > 1.3) {
+                mzOn = false;
+                peekEnd = t;
+                setTemp(PET_EXPR_JOY, 3.f);
+                sparkleBurst(0.4f, 0.95f, 10, 0.1f, 0.35f);
+            }
+            return;
+        }
+        if (t - mzStart > 300.0) {  // (left alone)
+            mzOn = false;
+            peekEnd = t;
+            return;
+        }
+        if (t - peekStart < 1.4) return;  // (it's still being drawn on)
+        // A marble on a tray: what it feels across the screen is the accelerometer's reading, turned round
+        // (tilt, and the tray being jolted). Rolling, it picks up 5/7 of that (the rest spins it up); rolling
+        // friction (against how hard it's pressed down) stops it on the level; a whisper of air drag.
+        // Gravity here is as if the maze were a toy about 13 cm across.
+        constexpr float kG = 6.f;  // (face units / s^2 per g)
+        const bool live = t - sn.motionAt < 1.0;
+        const float kf = 1.f - std::exp(-dt / 0.03f);
+        for (int i = 0; i < 3; i++) mzF[i] += ((live ? sn.acc[i] : (i == 2 ? 1.f : 0.f)) - mzF[i]) * kf;
+        const V2 push = V2{-mzF[0], -mzF[1]} * (kG * 5.f / 7.f);
+        const float press = std::fabs(mzF[2]) * kG, v0 = len(mzVel);
+        mzVel = mzVel + push * dt;
+        const float v1 = len(mzVel), rr = 0.035f * press * dt;  // (rolling friction)
+        if (v1 > 1e-6f) mzVel = mzVel * (std::max(v1 - rr, 0.f) / v1);
+        if (v0 < 0.02f && len(push) < 0.035f * press) mzVel = {0.f, 0.f};  // (at rest, and not steep enough to start)
+        mzVel = mzVel * std::exp(-0.15f * dt);
+        const float sp = len(mzVel);
+        if (sp > 3.f) mzVel = mzVel * (3.f / sp);
+        const int steps = std::min(14, 1 + (int)(len(mzVel) * dt / 0.006f));
+        const float h = dt / (float)steps, reach = kMzBall + kMzWall;
+        float knock = 0.f;
+        auto hit = [&](V2 cp) {
+            const V2 dv = mzBall - cp;
+            const float d = len(dv);
+            if (d >= reach || d < 1e-6f) return;
+            const V2 nrm = dv * (1.f / d);
+            mzBall = cp + nrm * reach;
+            const float vn = mzVel.x * nrm.x + mzVel.y * nrm.y;
+            if (vn < 0.f) {
+                knock = std::max(knock, -vn);
+                const V2 vt = mzVel - nrm * vn;
+                mzVel = vt * 0.93f - nrm * (0.4f * vn);  // a bounce that loses most of it; it scrapes a little along the wall
+            }
+        };
+        for (int st = 0; st < steps; st++) {
+            mzBall = mzBall + mzVel * h;
+            const float br = len(mzBall);
+            float th = std::atan2(mzBall.y, mzBall.x);
+            if (th < 0.f) th += kTau;
+            for (int i = 0; i < nMzArc; i++) {
+                const MzArc& A = mzArc[i];
+                if (std::fabs(br - A.r) > reach + 0.02f) continue;
+                float u = th;
+                if (u < A.a0) u += kTau;
+                if (u <= A.a1) {
+                    if (br > 1e-5f) hit(mzBall * (A.r / br));
+                } else {  // past the end: the nearer end
+                    const V2 e0{A.r * std::cos(A.a0), A.r * std::sin(A.a0)}, e1{A.r * std::cos(A.a1), A.r * std::sin(A.a1)};
+                    hit(len(mzBall - e0) < len(mzBall - e1) ? e0 : e1);
+                }
+            }
+            for (int i = 0; i < nMzSeg; i++) {
+                const V2 a = mzSeg[i].a, ab = mzSeg[i].b - a;
+                const float l2 = ab.x * ab.x + ab.y * ab.y;
+                const float u = clampf(((mzBall.x - a.x) * ab.x + (mzBall.y - a.y) * ab.y) / l2, 0.f, 1.f);
+                hit(a + ab * u);
+            }
+        }
+        if (knock > 0.15f && t - mzLastKnock > 0.07) {  // a knock on a wall: as hard as it hit
+            buzz(clampf(0.18f + 0.55f * knock, 0.18f, 0.8f), clampf(0.008f + 0.012f * knock, 0.008f, 0.02f));
+            mzLastKnock = t;
+        }
+        const float v = len(mzVel);
+        mzRoll += v * dt;  // rolling: a faint grain, closer together as it speeds up
+        if (mzRoll > 0.07f) {
+            mzRoll = 0.f;
+            if (v > 0.25f && t - mzLastKnock > 0.05) buzz(clampf(0.06f + 0.08f * v, 0.06f, 0.16f), 0.006f);
+        }
+        const int ring = mzRingOf(mzBall);
+        if (ring < mzRingNow) {  // a ring nearer: a soft click
+            mzRingNow = ring;
+            if (ring > 0) buzz(0.32f, 0.012f);
+        }
+        if (len(mzBall) < 0.06f) {  // dropped in!
+            mzWonAt = t;
+            mzVel = {0.f, 0.f};
+            sound(SND_SET);
+            buzz(0.45f, 0.025f);
+            buzz(0.65f, 0.025f, 0.09f);
+            buzz(1.f, 0.06f, 0.18f);
+        }
     }
 
     void clockStep(float dt) {
@@ -11326,6 +11588,7 @@ struct pet {
         if (autoMode && t >= nextBit) maybeStartBit(idle, attending);
 
         clockStep(dt);
+        mazeStep(dt);
         stepSequence();  // first: a sequence may just have put it to sleep
         if (bootPick && seq != kPowerOn) {  // the first boot: the little Saturn's done, now it picks its eyes
             bootPick = false;
@@ -12455,7 +12718,7 @@ struct pet {
                 K *= (1.f - u) * (1.f - u) * (1.f + 3.2f * u);
                 A *= 1.f - smooth01(0.6f, 1.f, u);
             }
-            const bool figs = picture == PEEK_STOPWATCH || digitPicture(picture) || picture == PEEK_ALARMS;
+            const bool figs = picture == PEEK_STOPWATCH || digitPicture(picture) || picture == PEEK_ALARMS || picture == PEEK_MAZE;
             if (figs) {  // (the figures are drawn on one at a time instead; only a last fade for them all)
                 K = 1.f, A = toolLeaving ? 1.f - smooth01(0.85f, 1.f, clampf((1.f - clockMorph) / 0.55f, 0.f, 1.f)) : 1.f;
             }
@@ -12554,7 +12817,53 @@ struct pet {
             };
             auto figK = [](const FigIn& f) { (void)f; return 1.f; };
             const float eyeX = 0.5f * p[P_LAYOUT_SPACING];  // (where its eyes were)
-            if (picture == PEEK_ALARMS) {
+            if (picture == PEEK_MAZE) {
+                // the round maze: its walls in his eye colour, the goal a ring in the middle, the ball his pupil
+                // Drawn on like the numbers: ring by ring from the middle out (each wall a pen stroke), then the
+                // goal and the ball; going, un-drawn the other way round.
+                const float z = K;
+                const float ww = kMzWall * z;
+                constexpr int kLv = kMzRings + 3;  // (the circles and spokes, ring by ring; the goal; the ball)
+                auto lvOf = [&](float r) { return std::min(kMzRings, std::max(0, (int)std::lround((r - kMzR0) / kMzW))); };
+                if (layer(mixc(ecol, bg, 0.35f), A, true)) {  // (the walls a shade softer: the ball's the thing)
+                    for (int i = 0; i < nMzArc; i++) {
+                        const MzArc& R = mzArc[i];
+                        const float dr = figIn(lvOf(R.r), kLv).drawn;
+                        if (dr < 0.02f) continue;
+                        const bool whole = R.a1 - R.a0 > kTau - 1e-3f && dr >= 1.f;
+                        arcBand(V2{0.f, 0.f}, R.r * z, R.r * z, R.a0 * 57.2958f, (R.a0 + (R.a1 - R.a0) * dr) * 57.2958f, ww, !whole);
+                    }
+                    for (int i = 0; i < nMzSeg; i++) {
+                        const float dr = figIn(lvOf(len(mzSeg[i].a)), kLv).drawn;
+                        if (dr < 0.02f) continue;
+                        capsule(mzSeg[i].a * z, (mzSeg[i].a + (mzSeg[i].b - mzSeg[i].a) * dr) * z, ww);
+                    }
+                }
+                const float goalIn = figIn(kMzRings + 1, kLv).drawn, ballIn = figIn(kMzRings + 2, kLv).drawn;
+                const float won = mzWonAt >= 0.0 ? clampf((float)(t - mzWonAt) / 0.6f, 0.f, 1.f) : 0.f;
+                const float pulse = 0.5f + 0.5f * std::sin(5.f * (float)t);
+                // home: a disc in his pupil's colour (the ball drops into it and it swells, glad)
+                roundShape(V2{0.f, 0.f}, 0.f, (0.075f + 0.03f * std::sin(kPi * won)) * z * goalIn, acc, A);
+                (void)pulse;
+                roundShape(mzBall * z, 0.f, kMzBall * z * ballIn, ecol, A);
+                {  // up and still: redraw only round the ball (where it was and is) and the goal's pulse
+                    const bool steady = A >= 1.f && K == 1.f && introDone && !toolLeaving && clockMorph >= 1.f && mzWonAt < 0.0;
+                    auto around = [&](V2 f, float r) {
+                        const V2 q = toPx(f);
+                        const float R = r * pxPer + 3.f;
+                        return Box{(int)std::floor(q.x - R), (int)std::floor(q.y - R), (int)std::ceil(q.x + R) + 1,
+                                   (int)std::ceil(q.y + R) + 1};
+                    };
+                    if (mzBall.x != mzDrawnBall.x || mzBall.y != mzDrawnBall.y) mzPrevBall = mzDrawnBall, mzDrawnBall = mzBall;
+                    if (steady && mzDrawnSteady) {
+                        ui.swTightBox = unite(ui.swTightBox, around(mzPrevBall, kMzBall));
+                        ui.swTightBox = unite(ui.swTightBox, around(mzBall, kMzBall));
+                        ui.swTight = true;
+                    }
+                    if (!steady) mzPrevBall = mzDrawnBall = mzBall;
+                    mzDrawnSteady = steady;
+                }
+            } else if (picture == PEEK_ALARMS) {
                 // The alarms: each time (drawn on, one row after another), a loop to its left (bright: every
                 // day), a switch to its right (on: filled, its knob to the right); a + below for a new one. Off
                 // is dim. Swiped left, a row slides and fades, uncovering a little cross that lights up (and
@@ -15696,9 +16005,61 @@ struct pet {
                 event(PET_EVENT_SHAKE, clampf(e - 0.4f, 0.5f, 1.f));
                 sn.lastShake = t;
                 sn.bumpAt = -1.0;
+                slideBackNow();  // (a flick that turned into a shake)
+            } else if (bump > 0.8f && e < 0.6f && t - sn.lastBump > 0.12f && t - sn.lastBump < 0.7f && t - sn.lastKnock2 > 1.5f &&
+                       t - sn.lastShake > 1.f && !flying && !sn.airborne) {
+                // knock knock: a second knock right after the first. Who's there? He perks up and looks the way it
+                // came from (a knock on his right side shoves him left), and it wakes him
+                sn.lastKnock2 = t;
+                sn.lastBump = t;
+                sn.bumpAt = -1.0;
+                const float side = sn.acc[0] - sn.grav[0] > 0.f ? -1.f : 1.f;
+                if (asleep) event(PET_EVENT_WAKE, 1.f);
+                if (!asleep && peek == PEEK_NONE && !listening && !ringing) {
+                    glanceSteps = 1;
+                    glance = {0.75f * side, 0.08f};
+                    glanceUntil = t + 1.1f;
+                    setTemp(PET_EXPR_CURIOUS, 1.8f);
+                    bounce.v += 0.5f;
+                    tipCurious += 0.3f;
+                }
+                buzz(0.25f, 0.02f, 0.05f);
             } else if (bump > 0.8f && e < 0.45f && t - sn.lastBump > 1.f && t - sn.lastShake > 1.f && sn.bumpAt < 0.0) {
                 sn.bumpAt = t;  // a single knock: he startles in a moment, unless it turns out to be a throw
                 sn.lastBump = t;
+            }
+            // Flicked: a sharp shove across the screen, and he slides off that way and comes back in from the
+            // other side. Only the part of the shove that's level counts: along "down" it's a knock on the desk,
+            // or being lifted.
+            {
+                float d[3], gl2 = 0.f, dg = 0.f;
+                for (int i = 0; i < 3; i++) {
+                    d[i] = sn.acc[i] - sn.grav[i];
+                    gl2 += sn.grav[i] * sn.grav[i];
+                    dg += d[i] * sn.grav[i];
+                }
+                if (gl2 > 0.25f)
+                    for (int i = 0; i < 3; i++) d[i] -= sn.grav[i] * (dg / gl2);
+                V2 fl{d[0], d[1]};
+                float fm = len(fl) * sens;
+                // or tipped with a flick of the wrist: how fast "downhill" swings across the screen (the gyro: the
+                // way down turns by -w x g, so downhill by w x g), and he slides off the side going down
+                if (fm <= 1.5f && gl2 > 0.25f) {
+                    constexpr float kR = kPi / 180.f;
+                    const float wx = sn.gyr[0] * kR, wy = sn.gyr[1] * kR, wz = sn.gyr[2] * kR, il = 1.f / std::sqrt(gl2);
+                    const float gx = sn.grav[0] * il, gy = sn.grav[1] * il, gz = sn.grav[2] * il;
+                    const V2 tip{wy * gz - wz * gy, wz * gx - wx * gz};  // (rad / s)
+                    if (len(tip) * sens > 4.5f) fl = tip, fm = 2.f;
+                }
+                if (fm > 1.5f && !flying && !sn.airborne && sn.shakeT < 0.15f && t - sn.lastFlick > 1.2f &&
+                    t - sn.lastShake > 1.5f && !asleep && peek == PEEK_NONE && !dialOn && !ringing && !listening &&
+                    !sliding() && !booting()) {
+                    startSlide(fl * (1.f / len(fl)));
+                    sn.lastFlick = t;
+                    sn.bumpAt = -1.0;  // (not a knock: no fright)
+                    buzz(0.4f, 0.025f);           // the shove
+                    buzz(0.15f, 0.05f, 0.25f);    // the whoosh off the edge
+                }
             }
             // The knock waits 0.15 s, or up to 0.4 s if it's starting to fall: then it was the push of a
             // throw, and tossStep clears it.
@@ -15746,7 +16107,67 @@ struct pet {
                 }
                 carryT = 0.f;
             }
+            // Rocked: gently swung side to side, steadily (each swing a quarter to a bit over a second). His eyes
+            // grow heavier with each swing and he dozes off; stopped before that, he's just content.
+            {
+                const float kq = 1.f - std::exp(-dt / 0.08f), kb = 1.f - std::exp(-dt / 3.f), ka = 1.f - std::exp(-dt / 2.f);
+                for (int i = 0; i < 3; i++) sn.rg[i] += (sn.acc[i] - sn.rg[i]) * kq;
+                float dv[2];
+                for (int i = 0; i < 2; i++) {
+                    sn.rockBase[i] += (sn.rg[i] - sn.rockBase[i]) * kb;
+                    dv[i] = sn.rg[i] - sn.rockBase[i];
+                    sn.rockAmp[i] += (std::fabs(dv[i]) - sn.rockAmp[i]) * ka;
+                }
+                const float c = sn.rockAmp[0] >= sn.rockAmp[1] ? dv[0] : dv[1];
+                const int side = c > 0.06f ? 1 : c < -0.06f ? -1 : 0;
+                const bool gentle = sn.energy < 0.5f && !flying && !sn.airborne;
+                if (side != 0 && side != sn.rockSide) {
+                    const float half = (float)(t - sn.rockLastX);
+                    sn.rockN = (sn.rockSide != 0 && half > 0.25f && half < 1.3f && gentle) ? sn.rockN + 1 : 0;
+                    sn.rockSide = side;
+                    sn.rockLastX = t;
+                }
+                const bool rocking = sn.rockN >= 4 && t - sn.rockLastX < 1.5f && gentle;
+                if (!rocking && t - sn.rockLastX > 1.5f) {
+                    if (sn.rockDrowsy && !asleep) {
+                        setTemp(XP_CONTENT, 2.5f);
+                        tipPet += 0.2f;
+                    }
+                    sn.rockDrowsy = false;
+                    sn.rockN = 0;
+                }
+                if (rocking && !asleep && peek == PEEK_NONE && !listening && !ringing && !dancing) {
+                    sn.rockDrowsy = true;
+                    setTemp(sn.rockN >= 9 ? (int)XP_DROWSY : (int)PET_EXPR_SLEEPY, 1.2f);
+                    if (sn.rockN >= 14) {  // off he goes
+                        sleepNow();
+                        sn.rockDrowsy = false;
+                    }
+                }
+            }
+            // Cradled: held on his back in your hand (facing up, and the little shake of a hand: not lying still
+            // on the desk). He goes soft and content, now and then.
+            {
+                const float w = std::sqrt(sn.gyr[0] * sn.gyr[0] + sn.gyr[1] * sn.gyr[1] + sn.gyr[2] * sn.gyr[2]);
+                sn.gyroM += (w - sn.gyroM) * (1.f - std::exp(-dt / 0.5f));
+                const bool held = sn.rg[2] > 0.75f && sn.gyroM > 0.8f && sn.gyroM < 25.f && sn.energy < 0.3f && !flying;
+                sn.cradleT = held ? sn.cradleT + dt : 0.f;
+                if (sn.cradleT > 2.5f && t - sn.lastCradle > 9.f && !asleep && peek == PEEK_NONE && !listening && !ringing &&
+                    !dancing && temp < 0 && sn.rockN < 4) {
+                    sn.lastCradle = t;
+                    setTemp(XP_BLISS, 2.8f);
+                    tipPet += 0.15f;
+                }
+            }
             sn.faceDownT = sn.grav[2] < -0.8f && !flying ? sn.faceDownT + dt : 0.f;  // face down for 2 s: sleep; face up again: wake
+            // ringing, turned face down: hush (an alarm snoozes; a timer or reminder stops)
+            if (ringing && sn.faceDownT > 0.4f && !sn.flipSilenced) {
+                sn.flipSilenced = true;
+                if (ringKind == RING_ALARM) snooze();
+                else stopRing();
+                buzz(0.5f, 0.03f);
+            }
+            if (sn.faceDownT <= 0.f) sn.flipSilenced = false;
             if (sn.faceDownT > 2.f && !sn.faceDownSleep) {
                 sleepNow();
                 sn.faceDownSleep = true;

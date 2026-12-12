@@ -112,7 +112,7 @@ def phrases():
                                 "cancel the timer", "cancel", "be quiet", "unmute", "good night", "good morning",
                                 "good boy", "good girl", "good job", "well done", "i love you", "love you")]
     # the little tools
-    out += [(p, None) for p in ("roll a dice", "roll the dice", "roll a die", "flip a coin", "heads or tails",
+    out += [(p, None) for p in ("play a game", "lets play a game", "play the maze", "maze game", "roll a dice", "roll the dice", "roll a die", "flip a coin", "heads or tails",
                                 "yes or no", "should i do it", "start the stopwatch", "start a stopwatch",
                                 "stop the stopwatch", "stopwatch", "open the stopwatch",
                                 "how long has it been")]
