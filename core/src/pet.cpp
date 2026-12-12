@@ -6422,6 +6422,13 @@ struct pet {
     int tzMin = 0;
     enum { PEEK_NONE, PEEK_CLOCK, PEEK_TIMER, PEEK_MUTE, PEEK_UNMUTE, PEEK_STOPWATCH, PEEK_DICE, PEEK_COIN, PEEK_YES,
            PEEK_NO, PEEK_ALARM, PEEK_REMIND, PEEK_DIAL, PEEK_ALARMS };  // what its eyes become (pet_state_t.peek: keep the old numbers)
+    // a timer of an hour or more (or the dial wound that far): shown as h:mm:ss
+    long long longTimeSecs() const {
+        if (picture == PEEK_DIAL) return dialKind != DK_ALARM ? (long long)dialShown * 60 : 0;
+        if (picture == PEEK_TIMER) return (long long)std::ceil(timerOn ? timerLeft() : timerSetFor);
+        return 0;
+    }
+    bool longTimePicture() const { return longTimeSecs() >= 3600; }
     static bool digitPicture(int k) {
         return k == PEEK_CLOCK || k == PEEK_TIMER || k == PEEK_STOPWATCH || k == PEEK_ALARM || k == PEEK_REMIND || k == PEEK_DIAL;
     }
@@ -12631,13 +12638,15 @@ struct pet {
                     if (layer(ecol, ra, true)) rowParts(sw, 1);
                     if (layer(menuOnK[sw] > 0.5f ? acc : ecol, ra, true)) rowKnob(sw, menuOnK[sw] > 0.5f ? 1 : 0);
                 }
-            } else if (picture == PEEK_STOPWATCH) {
+            } else if (picture == PEEK_STOPWATCH || longTimePicture()) {
                 // A real stopwatch: minutes, seconds and (smaller) hundredths, live, just as they are: nothing
-                // on the time moves but the time. From an hour: hours, minutes, seconds.
-                const double el = swOn ? std::max(0.0, t - swStart) : (double)swHeld;
+                // on the time moves but the time. From an hour: hours, minutes, seconds. A timer (or the dial
+                // wound) from an hour up is shown the same way, h:mm:ss, so it can't be read as minutes.
+                const bool longT = picture != PEEK_STOPWATCH;
+                const double el = longT ? (double)longTimeSecs() : swOn ? std::max(0.0, t - swStart) : (double)swHeld;
                 const long long cs = (long long)std::floor(el * 100.0);
                 int item[9], n = 0;  // digits 0..9; 20 a colon; 30+d a small digit; 40 the point
-                if (cs < 360000) {
+                if (cs < 360000 && !longT) {
                     const int m = (int)(cs / 6000), sec = (int)(cs / 100 % 60), c = (int)(cs % 100);
                     if (m >= 10) item[n++] = m / 10;
                     item[n++] = m % 10, item[n++] = 20, item[n++] = sec / 10, item[n++] = sec % 10;
@@ -12648,14 +12657,14 @@ struct pet {
                     item[n++] = h % 10, item[n++] = 20, item[n++] = m / 10, item[n++] = m % 10;
                     item[n++] = 20, item[n++] = sec / 10, item[n++] = sec % 10;
                 }
-                float gh = (cs < 360000 ? 0.44f : 0.4f) * K, gs = 0.27f * K;
+                float gh = (cs < 360000 && !longT ? 0.44f : 0.4f) * K, gs = 0.27f * K;
                 auto wide = [&](int it) {  // (fixed steps, so the figures stay put as they change)
                     return it < 10 ? 0.66f * gh : it == 20 ? 0.3f * gh : it == 40 ? 0.3f * gs : 0.66f * gs;
                 };
                 float total = 0.f;
                 for (int i = 0; i < n; i++) total += wide(item[i]);
                 // (longer times shrink to fit: no wider than a few seconds' worth, well inside the round screen)
-                const float maxW = 1.45f * K;
+                const float maxW = (picture == PEEK_DIAL ? 1.2f : 1.45f) * K;  // (wound: inside the ring)
                 if (total > maxW) {
                     gh *= maxW / total, gs *= maxW / total;
                     total = maxW;

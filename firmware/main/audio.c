@@ -81,7 +81,8 @@ static void mic_task(void* arg) {
             vTaskDelay(pdMS_TO_TICKS(20));
             continue;
         }
-        if (voice_wants_audio()) {  // listening for a command: the two front mics mixed to one, unprocessed
+        {  // (the two front mics as one, as they are: heard while listening for a command, and the last
+           // half second kept the rest of the time, so a word begun as you touch him isn't cut off)
             static int16_t talk[MIC_FRAMES];
             for (int i = 0; i < MIC_FRAMES; i++) talk[i] = (int16_t)(((int32_t)buf[2 * i] + buf[2 * i + 1]) / 2);
             voice_feed(talk, MIC_FRAMES);

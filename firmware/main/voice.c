@@ -48,18 +48,23 @@ static volatile int s_result = -2;  // -2 nothing new, -1 over and heard nothing
 bool voice_ready(void) { return s_ready; }
 bool voice_wants_audio(void) { return s_on; }
 
-// The mics go to the recogniser levelled, as Espressif's own front end does: the hum and rumble filtered off,
-// then an automatic gain that brings a soft or far-off voice up to a steady level (and a loud close one
-// down, never clipped). Without it a quiet voice reaches the model a few percent of full scale and is missed.
-static float s_hp_x, s_hp_y, s_env, s_gain = 4.f;
+// The mics go to the recogniser gently levelled, as Espressif's own front end does: the hum and rumble
+// filtered off, then a mild automatic gain (at most x3, as theirs) that only moves while someone's talking, so
+// the room's hiss between words isn't pumped up (a big gain made it hear no gaps, and so nothing at all).
+// It also keeps the last half second while it isn't listening, and hears that first: a word begun as the
+// finger went down isn't cut off.
+static float s_hp_x, s_hp_y, s_env, s_noise = 200.f, s_gain = 1.5f;
 static int s_peak_in, s_clipped, s_fed;
 static float s_gain_sum;
+static volatile bool s_preroll;
 #define AGC_TARGET 9000.f  // (the speech peaks it aims for, of 32767)
-#define AGC_MAX 24.f       // (+28 dB at most: more just lifts the room's hiss)
-void voice_feed(const int16_t* samples, int n) {
-    if (!s_on || !s_sb) return;
-    static int16_t out[512];
-    if (n > 512) n = 512;
+#define AGC_MAX 3.f        // (+10 dB at most)
+#define AGC_MIN 0.7f
+#define PRE_N 8000         // (0.5 s at 16 kHz)
+static int16_t* s_pre;     // (in PSRAM)
+static int s_pre_at;
+static int16_t s_out[512];
+static void level(const int16_t* samples, int n) {
     for (int i = 0; i < n; i++) {
         const int a = samples[i] < 0 ? -samples[i] : samples[i];
         if (a > s_peak_in) s_peak_in = a;
@@ -71,16 +76,43 @@ void voice_feed(const int16_t* samples, int n) {
         // envelope: quick to rise (a word starts), slow to fall (between words it doesn't pump up the hiss)
         const float ax = fabsf(s_hp_y);
         s_env += (ax - s_env) * (ax > s_env ? 0.02f : 0.0004f);
-        // gain toward the target, never above AGC_MAX, and only for something louder than the room's hiss
-        const float want = s_env > 60.f ? fminf(AGC_TARGET / (s_env * 2.2f), AGC_MAX) : s_gain;
-        s_gain += (want - s_gain) * (want < s_gain ? 0.01f : 0.0005f);  // (down fast, up slowly)
+        // the room's own level: follows quiet stretches down quickly, creeps up only slowly
+        s_noise += (s_env - s_noise) * (s_env < s_noise ? 0.002f : 0.00002f);
+        // gain toward the target only while it's clearly talk; between words it holds where it was
+        if (s_env > 3.f * s_noise && s_env > 250.f) {
+            const float want = fminf(fmaxf(AGC_TARGET / (s_env * 2.2f), AGC_MIN), AGC_MAX);
+            s_gain += (want - s_gain) * (want < s_gain ? 0.005f : 0.0003f);  // (down fast, up slowly)
+        }
         float y = s_hp_y * s_gain;
         if (y > 30000.f || y < -30000.f) y = 30000.f * tanhf(y / 30000.f);  // (a soft limit: never a hard clip)
-        out[i] = (int16_t)y;
+        s_out[i] = (int16_t)y;
         s_gain_sum += s_gain;
     }
     s_fed += n;
-    xStreamBufferSend(s_sb, out, (size_t)n * sizeof(int16_t), 0);  // if it's full the model is behind: drop them
+    xStreamBufferSend(s_sb, s_out, (size_t)n * sizeof(int16_t), 0);  // if it's full the model is behind: drop them
+}
+void voice_feed(const int16_t* samples, int n) {
+    if (!s_sb) return;
+    if (n > 512) n = 512;
+    if (!s_on) {  // (not listening: just remember the last half second)
+        if (!s_pre) return;
+        for (int i = 0; i < n; i++) {
+            s_pre[s_pre_at] = samples[i];
+            s_pre_at = (s_pre_at + 1) % PRE_N;
+        }
+        return;
+    }
+    if (s_preroll) {  // (just started: what came before the finger first, oldest first)
+        s_preroll = false;
+        if (s_pre)
+            for (int k = 0; k < PRE_N; k += 512) {
+                int m = PRE_N - k < 512 ? PRE_N - k : 512;
+                static int16_t tmp[512];
+                for (int i = 0; i < m; i++) tmp[i] = s_pre[(s_pre_at + k + i) % PRE_N];
+                level(tmp, m);
+            }
+    }
+    level(samples, n);
 }
 
 void voice_begin(void) {
@@ -93,6 +125,7 @@ void voice_begin(void) {
     s_gain_sum = 0.f;
     s_result = -2;
     s_released = false;
+    s_preroll = true;
     s_on = true;
     xTaskNotifyGive(s_task);
 }
@@ -167,6 +200,7 @@ static void voice_task(void* arg) {
     static StaticStreamBuffer_t sb_struct;
     const size_t sb_bytes = (size_t)16000 * 2 * 2;
     uint8_t* sb_store = heap_caps_malloc(sb_bytes + 1, MALLOC_CAP_SPIRAM);
+    s_pre = heap_caps_calloc(PRE_N, sizeof(int16_t), MALLOC_CAP_SPIRAM);
     s_sb = sb_store ? xStreamBufferCreateStatic(sb_bytes, (size_t)s_chunk * sizeof(int16_t), sb_store, &sb_struct) : NULL;
     if (!buf || !s_sb) ESP_LOGE(TAG, "no room for its buffers (%s)", !buf ? "chunk" : "audio");
     heap_caps_malloc_extmem_enable(CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL);  // (back to the usual)

@@ -116,6 +116,13 @@ def phrases():
                                 "yes or no", "should i do it", "start the stopwatch", "start a stopwatch",
                                 "stop the stopwatch", "stopwatch", "open the stopwatch",
                                 "how long has it been")]
+    # alarms, said shorter ("alarm for seven") as well as in full (in SPOKEN)
+    for h in (5, 6, 7, 8, 9):
+        for half in (False, True):
+            when = f"{WORDS[h]} thirty" if half else WORDS[h]
+            means = f"set an alarm for {h}:{'30' if half else '00'}"
+            out.append((f"alarm for {when}", means))
+    out += [("new alarm", "set an alarm"), ("alarms", "my alarms")]
     return out
 
 
@@ -129,6 +136,9 @@ def main():
         sounds = "".join(ALPHABET[c] for c in g2p(say) if c in ALPHABET)
         rows.append((say, sounds, means))
     rows += HEARD
+    # "alarm" said without its R (as most of the UK says it: uh-LAHM): the dictionary only has the American
+    # one, and alarms were the phrases he missed most
+    rows += [(say, sounds.replace("LnRM", "LnM"), means) for say, sounds, means in list(rows) if "LnRM" in sounds]
     path = os.path.join(os.path.dirname(__file__), "..", "firmware", "main", "voice_phrases.h")
     with open(path, "w") as f:
         f.write("// What the board listens for: the phrase, its sounds for the speech model, what it means to\n")
