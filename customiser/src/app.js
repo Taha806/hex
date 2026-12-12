@@ -574,7 +574,15 @@ await T.window.getCurrentWindow().show();
     installing = true;
     b.disabled = true;
     b.textContent = 'updating…';
-    invoke('update_install').catch((e) => { installing = false; b.disabled = false; b.textContent = 'update failed, try again'; report(e); });
+    invoke('update_install').catch((e) => {
+      // (failed: offline, a broken download, a full disk. The pill still lets you try now; by itself it waits for the
+      // next 4-hourly look instead of downloading it again every 15 s)
+      installing = false;
+      found = null;
+      b.disabled = false;
+      b.textContent = 'update failed, try again';
+      report(e);
+    });
   };
   b.onclick = install;
   const check = () => invoke('update_check').then((v) => {
